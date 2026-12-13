@@ -39,6 +39,8 @@ public static class CIBuild
         // (ARMv7을 같이 넣으면 IL2CPP 변환을 두 번 해서 빌드 시간이 거의 두 배가 됨)
         PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
 
+        ApplyIcons();
+
         string run = Environment.GetEnvironmentVariable("GITHUB_RUN_NUMBER");
         if (int.TryParse(run, out int n))
         {
@@ -64,6 +66,33 @@ public static class CIBuild
         var sum = report.summary;
         Debug.Log($"CIBUILD RESULT: {sum.result} errors={sum.totalErrors} size={sum.totalSize} path={path}");
         if (exitAfter) EditorApplication.Exit(sum.result == BuildResult.Succeeded ? 0 : 1);
+    }
+
+    /// <summary>
+    /// 앱 아이콘 적용. Assets/Icons/AppIcon.png (게임 속 3D 키캡을 찍은 그림) 하나로
+    /// 기본 아이콘과 안드로이드 적응형 아이콘(배경=그림, 앞=투명, 단색=AppIconMono.png)을 채웁니다.
+    /// 아이콘을 바꾸려면 AppIcon.png만 같은 이름으로 교체하면 돼요. (키캡은 가운데 2/3 안에 두기: 가장자리는 잘려요)
+    /// </summary>
+    public static void ApplyIcons()
+    {
+        var icon = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Icons/AppIcon.png");
+        var front = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Icons/AppIconForeground.png");
+        if (icon == null) { Debug.LogWarning("CIBuild: Assets/Icons/AppIcon.png 없음 - 기본 아이콘 사용"); return; }
+
+        PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
+
+        // Unity 6.7부터 안드로이드는 적응형 아이콘만 씀 (예전 Legacy/Round 방식은 없어짐)
+        if (front != null)
+        {
+            var android = NamedBuildTarget.Android;
+            var kind = UnityEditor.Android.AndroidPlatformIconKind.Adaptive;
+            var icons = PlayerSettings.GetPlatformIcons(android, kind);
+            // 층: 배경(그림) / 앞(투명) / 단색(안드로이드 13+ 테마 아이콘용 흰 실루엣)
+            var mono = AssetDatabase.LoadAssetAtPath<Texture2D>("Assets/Icons/AppIconMono.png");
+            var layers = new[] { icon, front, mono ?? front };
+            foreach (var i in icons) i.SetTextures(layers.Take(i.maxLayerCount).ToArray());
+            PlayerSettings.SetPlatformIcons(android, kind, icons);
+        }
     }
 
     static string Arg(string name)

@@ -159,6 +159,9 @@ namespace KeycapIdle
         public bool challengeAdUsed; // 그날 광고로 1번 더 받았는지
         public int challengeBest;    // 최고 점수
 
+        // 설정
+        public bool soundOff;        // 소리 끄기
+
         public static SaveData NewGame()
         {
             var d = new SaveData { points = 30 };

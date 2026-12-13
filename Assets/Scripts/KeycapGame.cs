@@ -49,6 +49,7 @@ namespace KeycapIdle
         Coroutine punchCo;
         TapChallenge challenge;
         UIButton challengeBtn;
+        UIButton soundBtn;
 
         // ───────────────────────── 생명주기 ─────────────────────────
 
@@ -74,6 +75,7 @@ namespace KeycapIdle
             crashClip = SoundSynth.Crash();
 
             Load();
+            AudioListener.volume = data.soundOff ? 0f : 1f;
             BuildUI();
             RefreshKeycap();
             RefreshHud();
@@ -448,6 +450,27 @@ namespace KeycapIdle
 
             subText = UI.Label(bar, "", 36, Palette.SubText);
             UI.Place(subText.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -150), new Vector2(1040, 55));
+
+            // 소리 켜기/끄기 (오른쪽 위 작은 버튼)
+            soundBtn = UI.Btn(bar, "", Palette.Plate, 28, ToggleSound);
+            UI.Place(soundBtn.Image.rectTransform, new Vector2(1, 1), new Vector2(-18, -18), new Vector2(124, 88));
+            RefreshSoundBtn();
+        }
+
+        void ToggleSound()
+        {
+            data.soundOff = !data.soundOff;
+            AudioListener.volume = data.soundOff ? 0f : 1f;
+            if (!data.soundOff) Play(coinClip);
+            RefreshSoundBtn();
+            Toast(data.soundOff ? "소리를 껐어요" : "소리를 켰어요", 1.2f);
+            Save();
+        }
+
+        void RefreshSoundBtn()
+        {
+            soundBtn.Label.text = data.soundOff ? "소리\n<size=22>꺼짐</size>" : "소리\n<size=22>켜짐</size>";
+            soundBtn.Image.color = data.soundOff ? Palette.Disabled : Palette.Plate;
         }
 
         void BuildKeycap(RectTransform root)
