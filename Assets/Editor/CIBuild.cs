@@ -8,7 +8,7 @@ using UnityEngine;
 
 /// <summary>
 /// 안드로이드 빌드 (GitHub Actions 자동 빌드 + 메뉴에서 직접 빌드 둘 다 사용).
-/// - 테스트용 APK: IL2CPP, ARM64 + ARMv7 (요즘 폰 + 예전 폰)
+/// - 테스트용 APK: IL2CPP, ARM64 전용 (요즘 폰)
 /// - 버전 코드는 GitHub Actions의 실행 번호(GITHUB_RUN_NUMBER)를 써서 빌드마다 1씩 올라감
 /// GitHub Actions(game-ci)에서는 -customBuildPath 인자로 저장 위치를 넘겨줍니다.
 /// </summary>
@@ -35,7 +35,9 @@ public static class CIBuild
         EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Android, BuildTarget.Android);
         EditorUserBuildSettings.buildAppBundle = aab;
         PlayerSettings.SetScriptingBackend(NamedBuildTarget.Android, ScriptingImplementation.IL2CPP);
-        PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64 | AndroidArchitecture.ARMv7;
+        // ARM64만: 요즘 폰은 거의 전부 64비트이고, 구글 플레이도 64비트가 필수라서 충분해요.
+        // (ARMv7을 같이 넣으면 IL2CPP 변환을 두 번 해서 빌드 시간이 거의 두 배가 됨)
+        PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
 
         string run = Environment.GetEnvironmentVariable("GITHUB_RUN_NUMBER");
         if (int.TryParse(run, out int n))
@@ -43,6 +45,10 @@ public static class CIBuild
             PlayerSettings.Android.bundleVersionCode = n;
             PlayerSettings.bundleVersion = $"0.1.{n}";
         }
+        // 태그(v0.2.0 등)로 빌드하면 앱 버전 이름을 태그에 맞춤
+        string gitRef = Environment.GetEnvironmentVariable("GITHUB_REF") ?? "";
+        if (gitRef.StartsWith("refs/tags/v"))
+            PlayerSettings.bundleVersion = gitRef.Substring("refs/tags/v".Length);
 
         string dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);

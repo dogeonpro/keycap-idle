@@ -1,5 +1,9 @@
-# main 브랜치에 올릴 때마다(또는 Actions 탭에서 직접 실행) 안드로이드 APK를 자동으로 만듭니다.
-# 결과 APK는 실행 기록 페이지 아래 "Artifacts"에서 내려받을 수 있어요.
+# 안드로이드 APK 빌드. 무료 시간(월 2,000분)을 아끼려고 push할 때마다 돌지 않고, 필요할 때만 돌아요.
+#   1) 테스트 빌드: Actions 탭 → Android APK → Run workflow
+#      → 실행 기록 페이지 아래 "Artifacts"에서 APK 받기 (14일 보관)
+#   2) 정식 버전: 버전 태그를 올리면 빌드 후 GitHub "Releases"에 APK가 올라가요 (계속 보관)
+#        git tag v0.2.0
+#        git push origin v0.2.0
 # 필요한 Secrets (Settings → Secrets and variables → Actions):
 #   UNITY_LICENSE  : C:\ProgramData\Unity\Unity_lic.ulf 파일 내용 전체
 #   UNITY_EMAIL    : Unity 계정 이메일
@@ -8,9 +12,11 @@ name: Android APK
 
 on:
   push:
-    branches: [main]
-    paths-ignore: ['**.md']
+    tags: ['v*']
   workflow_dispatch:
+
+permissions:
+  contents: write # 태그 빌드 때 Releases에 APK를 올리기 위해 필요
 
 concurrency:
   group: android-${{ github.ref }}
@@ -63,3 +69,12 @@ jobs:
           name: KeycapIdle-apk-${{ github.run_number }}
           path: build/Android
           retention-days: 14
+
+      - name: Releases에 APK 올리기 (태그 빌드일 때만)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          cp build/Android/KeycapIdle.apk "KeycapIdle-${GITHUB_REF_NAME}.apk"
+          gh release create "$GITHUB_REF_NAME" "KeycapIdle-${GITHUB_REF_NAME}.apk" \
+            --title "키캡 키우기 $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
