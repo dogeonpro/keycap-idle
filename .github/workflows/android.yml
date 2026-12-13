@@ -62,6 +62,7 @@ jobs:
           androidExportType: androidPackage
           buildName: KeycapIdle
           buildMethod: CIBuild.BuildAndroid
+          customParameters: -buildNumber ${{ github.run_number }} # 버전 코드용 (CIBuild.cs 참고)
           # Unity 6.7은 새 이미지(버전 4)만 있어서 직접 지정. Unity를 업데이트하면 여기 버전도 같이 바꾸기
           customImage: unityci/editor:ubuntu-6000.7.0f1-android-4
 

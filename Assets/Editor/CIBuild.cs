@@ -41,12 +41,15 @@ public static class CIBuild
 
         ApplyIcons();
 
-        // 버전: game-ci가 git 태그/커밋 수로 계산해서 넘겨주는 값 사용
-        //   VERSION 예) 0.2.3 (마지막 태그 v0.2 이후 커밋 3개), ANDROID_VERSION_CODE 예) 2003 (빌드마다 커짐 → 폰에 덮어 설치 가능)
-        // (GITHUB_RUN_NUMBER는 game-ci의 도커 안으로 전달되지 않아서 쓰지 않음)
+        // 버전 이름: game-ci가 마지막 git 태그로 계산한 값 (예: 0.2.0). 아래에서 태그 빌드면 태그 이름으로 덮어씀
         string ver = Environment.GetEnvironmentVariable("VERSION");
         if (!string.IsNullOrEmpty(ver) && ver != "none") PlayerSettings.bundleVersion = ver;
-        if (int.TryParse(Environment.GetEnvironmentVariable("ANDROID_VERSION_CODE"), out int code) && code > 0)
+        // 버전 코드(폰/구글 플레이가 '새 버전인지' 판단하는 숫자): 빌드할 때마다 반드시 커져야 함
+        //   워크플로가 -buildNumber 로 GitHub 실행 번호를 넘겨줌 → 2000 + 실행 번호 (예: 11번째 실행 = 2011)
+        //   (GITHUB_RUN_NUMBER 환경 변수는 game-ci의 도커 안으로 전달되지 않아서 인자로 받음)
+        if (int.TryParse(Arg("-buildNumber"), out int run) && run > 0)
+            PlayerSettings.Android.bundleVersionCode = 2000 + run;
+        else if (int.TryParse(Environment.GetEnvironmentVariable("ANDROID_VERSION_CODE"), out int code) && code > 0)
             PlayerSettings.Android.bundleVersionCode = code;
         // 태그(v0.2.0 등)로 빌드하면 앱 버전 이름을 태그에 맞춤
         string gitRef = Environment.GetEnvironmentVariable("GITHUB_REF") ?? "";
