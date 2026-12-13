@@ -40,6 +40,8 @@ jobs:
 
       - name: 코드 받기
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 기록 전체를 받아야 태그 이후 커밋 수로 버전 번호를 계산할 수 있음
 
       - name: Library 캐시 (두 번째 빌드부터 빨라짐)
         uses: actions/cache@v4
