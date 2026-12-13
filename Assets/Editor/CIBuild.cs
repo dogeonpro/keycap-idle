@@ -41,12 +41,13 @@ public static class CIBuild
 
         ApplyIcons();
 
-        string run = Environment.GetEnvironmentVariable("GITHUB_RUN_NUMBER");
-        if (int.TryParse(run, out int n))
-        {
-            PlayerSettings.Android.bundleVersionCode = n;
-            PlayerSettings.bundleVersion = $"0.1.{n}";
-        }
+        // 버전: game-ci가 git 태그/커밋 수로 계산해서 넘겨주는 값 사용
+        //   VERSION 예) 0.2.3 (마지막 태그 v0.2 이후 커밋 3개), ANDROID_VERSION_CODE 예) 2003 (빌드마다 커짐 → 폰에 덮어 설치 가능)
+        // (GITHUB_RUN_NUMBER는 game-ci의 도커 안으로 전달되지 않아서 쓰지 않음)
+        string ver = Environment.GetEnvironmentVariable("VERSION");
+        if (!string.IsNullOrEmpty(ver) && ver != "none") PlayerSettings.bundleVersion = ver;
+        if (int.TryParse(Environment.GetEnvironmentVariable("ANDROID_VERSION_CODE"), out int code) && code > 0)
+            PlayerSettings.Android.bundleVersionCode = code;
         // 태그(v0.2.0 등)로 빌드하면 앱 버전 이름을 태그에 맞춤
         string gitRef = Environment.GetEnvironmentVariable("GITHUB_REF") ?? "";
         if (gitRef.StartsWith("refs/tags/v"))
@@ -64,7 +65,7 @@ public static class CIBuild
             options = BuildOptions.None,
         });
         var sum = report.summary;
-        Debug.Log($"CIBUILD RESULT: {sum.result} errors={sum.totalErrors} size={sum.totalSize} path={path}");
+        Debug.Log($"CIBUILD RESULT: {sum.result} errors={sum.totalErrors} size={sum.totalSize} version={PlayerSettings.bundleVersion} code={PlayerSettings.Android.bundleVersionCode} path={path}");
         if (exitAfter) EditorApplication.Exit(sum.result == BuildResult.Succeeded ? 0 : 1);
     }
 
