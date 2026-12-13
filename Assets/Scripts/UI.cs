@@ -1,0 +1,189 @@
+using UnityEngine;
+using UnityEngine.Events;
+using UnityEngine.UI;
+
+namespace KeycapIdle
+{
+    public struct UIButton
+    {
+        public Button Button;
+        public Image Image;
+        public Text Label;
+    }
+
+    /// <summary>
+    /// 코드로 UI를 만드는 도우미. 씬/프리팹 없이 스크립트만으로 화면이 생성되므로
+    /// AI 코딩 도구(안티그래비티 등)로 수정하기 쉽습니다.
+    /// </summary>
+    public static class UI
+    {
+        static Font _font;
+        static Sprite _round;
+
+        /// <summary>한글이 나오는 OS 폰트. 정식 출시 땐 TextMeshPro + 한글 폰트 에셋으로 교체 권장.</summary>
+        public static Font Font
+        {
+            get
+            {
+                if (_font != null) return _font;
+                string[] names = { "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", "NanumGothic", "Arial" };
+                try { _font = Font.CreateDynamicFontFromOSFont(names, 40); } catch { _font = null; }
+                if (_font == null) _font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+                return _font;
+            }
+        }
+
+        /// <summary>둥근 사각형 스프라이트를 코드로 생성 (9-slice).</summary>
+        public static Sprite Round
+        {
+            get
+            {
+                if (_round != null) return _round;
+                const int s = 64;
+                const float r = 22f;
+                var tex = new Texture2D(s, s, TextureFormat.RGBA32, false)
+                {
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Bilinear,
+                };
+                var px = new Color32[s * s];
+                for (int y = 0; y < s; y++)
+                for (int x = 0; x < s; x++)
+                {
+                    float fx = x + 0.5f, fy = y + 0.5f;
+                    float cx = Mathf.Clamp(fx, r, s - r), cy = Mathf.Clamp(fy, r, s - r);
+                    float d = Vector2.Distance(new Vector2(fx, fy), new Vector2(cx, cy));
+                    byte a = (byte)(Mathf.Clamp01(r - d + 0.5f) * 255);
+                    px[y * s + x] = new Color32(255, 255, 255, a);
+                }
+                tex.SetPixels32(px);
+                tex.Apply();
+                _round = Sprite.Create(tex, new Rect(0, 0, s, s), new Vector2(0.5f, 0.5f), 100f, 0,
+                    SpriteMeshType.FullRect, new Vector4(r, r, r, r));
+                return _round;
+            }
+        }
+
+        public static RectTransform Rect(string name, Transform parent)
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            go.layer = 5; // UI
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(parent, false);
+            return rt;
+        }
+
+        public static void Stretch(RectTransform rt) => Anchors(rt, 0, 0, 1, 1);
+
+        public static void Anchors(RectTransform rt, float minX, float minY, float maxX, float maxY)
+        {
+            rt.anchorMin = new Vector2(minX, minY);
+            rt.anchorMax = new Vector2(maxX, maxY);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+        }
+
+        /// <summary>anchor 기준점에 크기 size로 배치. pivot = anchor 이므로
+        /// (0.5,1)이면 pos.y는 윗변, (0,0.5)면 pos.x는 왼쪽 변 위치입니다.</summary>
+        public static void Place(RectTransform rt, Vector2 anchor, Vector2 pos, Vector2 size)
+        {
+            rt.anchorMin = anchor;
+            rt.anchorMax = anchor;
+            rt.pivot = anchor;
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+        }
+
+        public static Image Img(Transform parent, Color color, bool round = true, float cornerScale = 1f)
+        {
+            var rt = Rect("Image", parent);
+            var img = rt.gameObject.AddComponent<Image>();
+            img.color = color;
+            if (round)
+            {
+                img.sprite = Round;
+                img.type = Image.Type.Sliced;
+                img.pixelsPerUnitMultiplier = 1f / Mathf.Max(0.1f, cornerScale);
+            }
+            return img;
+        }
+
+        public static Text Label(Transform parent, string text, int size, Color color,
+            TextAnchor align = TextAnchor.MiddleCenter, FontStyle style = FontStyle.Bold)
+        {
+            var rt = Rect("Text", parent);
+            var t = rt.gameObject.AddComponent<Text>();
+            t.font = Font;
+            t.text = text;
+            t.fontSize = size;
+            t.fontStyle = style;
+            t.color = color;
+            t.alignment = align;
+            t.raycastTarget = false;
+            t.horizontalOverflow = HorizontalWrapMode.Wrap;
+            t.verticalOverflow = VerticalWrapMode.Overflow;
+            t.supportRichText = true;
+            return t;
+        }
+
+        public static void BestFit(Text t, int min = 14)
+        {
+            t.resizeTextForBestFit = true;
+            t.resizeTextMinSize = min;
+            t.resizeTextMaxSize = t.fontSize;
+            t.verticalOverflow = VerticalWrapMode.Truncate;
+        }
+
+        public static UIButton Btn(Transform parent, string label, Color color, int fontSize, UnityAction onClick)
+        {
+            var img = Img(parent, color, true, 1.2f);
+            img.gameObject.name = "Button";
+            var b = img.gameObject.AddComponent<Button>();
+            b.targetGraphic = img;
+            b.navigation = new Navigation { mode = Navigation.Mode.None };
+            var cb = b.colors;
+            cb.pressedColor = new Color(0.8f, 0.8f, 0.8f, 1f);
+            cb.highlightedColor = new Color(1.05f, 1.05f, 1.05f, 1f);
+            b.colors = cb;
+            if (onClick != null) b.onClick.AddListener(onClick);
+            // 클릭 후 선택 해제: 키보드 스페이스/엔터가 버튼을 다시 누르지 않게 (키보드 = 타건)
+            b.onClick.AddListener(() =>
+            {
+                if (UnityEngine.EventSystems.EventSystem.current != null)
+                    UnityEngine.EventSystems.EventSystem.current.SetSelectedGameObject(null);
+            });
+            var t = Label(img.transform, label, fontSize, Color.white);
+            Stretch(t.rectTransform);
+            t.rectTransform.offsetMin = new Vector2(10, 6);
+            t.rectTransform.offsetMax = new Vector2(-10, -6);
+            BestFit(t, 16);
+            return new UIButton { Button = b, Image = img, Label = t };
+        }
+
+        public static void AddOutline(Graphic g, float dist = 3f)
+        {
+            var o = g.gameObject.AddComponent<Outline>();
+            o.effectColor = new Color(0, 0, 0, 0.75f);
+            o.effectDistance = new Vector2(dist, -dist);
+        }
+    }
+
+    public static class Palette
+    {
+        public static readonly Color Bg = KeycapTier.Hex("#1C1F3A");
+        public static readonly Color TopBar = KeycapTier.Hex("#14162B");
+        public static readonly Color Plate = KeycapTier.Hex("#2A2E52");
+        public static readonly Color Socket = KeycapTier.Hex("#1F2240");
+        public static readonly Color Window = KeycapTier.Hex("#2F3360");
+        public static readonly Color Row = KeycapTier.Hex("#3A3F75");
+        public static readonly Color Green = KeycapTier.Hex("#3CC47C");
+        public static readonly Color Blue = KeycapTier.Hex("#4C7DF0");
+        public static readonly Color Purple = KeycapTier.Hex("#9B6BF2");
+        public static readonly Color Orange = KeycapTier.Hex("#F2A23C");
+        public static readonly Color Pink = KeycapTier.Hex("#F0629A");
+        public static readonly Color Disabled = KeycapTier.Hex("#5A5F80");
+        public static readonly Color Yellow = KeycapTier.Hex("#FFE066");
+        public static readonly Color SubText = KeycapTier.Hex("#B8BEE8");
+    }
+}

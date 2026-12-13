@@ -1,0 +1,974 @@
+using System;
+using System.Collections;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+namespace KeycapIdle
+{
+    /// <summary>
+    /// 키캡 키우기 - 게임 본체. 아무 씬에서나 Play를 누르면 자동으로 생성됩니다 (Boot 참고).
+    ///
+    /// 핵심 루프:
+    ///   키캡 누르기(타건) → TP 모으기 → 강화 도전(성공 +1 / 실패 유지 / +10부터는 파괴 위험)
+    ///   → 높은 단계일수록 누를 때 TP↑, 판매가↑ → 팔아서 TP 벌고 다시 강화
+    /// </summary>
+    public class KeycapGame : MonoBehaviour
+    {
+        public const string SaveKey = "keycap_enhance_save_v2";
+        const double OfflineCapSeconds = 2 * 60 * 60; // 오프라인 보상 최대 2시간
+        const float BoostSeconds = 60f;
+        const int SellConfirmFromLevel = 5;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Boot()
+        {
+            if (FindAnyObjectByType<KeycapGame>() == null)
+                new GameObject("KeycapGame").AddComponent<KeycapGame>();
+        }
+
+        SaveData data;
+        bool isNewGame, enhancing;
+        float boostLeft, saveTimer, hudTimer, toastTimer;
+
+        AudioSource sfx;
+        AudioClip[] switchClips;
+        AudioClip successClip, discoverClip, coinClip, errorClip, tickClip, crashClip;
+
+        RectTransform effectsLayer, panelLayer, keycapHolder;
+        KeycapView keycap;      // 2D 대체용
+        Keycap3D cap3d;         // 3D 키캡
+        RectTransform capVisual; // 화면에 보이는 키캡 (흔들기/튕기기 대상)
+        Image glow;
+        Text pointsText, subText, nameText, hintText, successText, breakText, sellText;
+        UIButton enhanceBtn, sellBtn, shieldBtn, boostBtn;
+        Text toastText;
+        CanvasGroup toastGroup;
+        GameObject openPanel;
+        Action panelDismiss;
+        Coroutine punchCo;
+        TapChallenge challenge;
+        UIButton challengeBtn;
+
+        // ───────────────────────── 생명주기 ─────────────────────────
+
+        void Awake()
+        {
+            Application.targetFrameRate = 60;
+            EnsureEventSystemAndListener();
+
+            sfx = gameObject.AddComponent<AudioSource>();
+            sfx.playOnAwake = false;
+            sfx.volume = 0.8f;
+            switchClips = new[]
+            {
+                SoundSynth.Switch(SwitchType.Red),
+                SoundSynth.Switch(SwitchType.Brown),
+                SoundSynth.Switch(SwitchType.Blue),
+            };
+            successClip = SoundSynth.Notes("success", new[] { 523.25f, 659.25f, 783.99f, 1046.5f }, 0.07f, 0.2f);
+            discoverClip = SoundSynth.Notes("discover", new[] { 783.99f, 1046.5f, 1318.5f, 1568f }, 0.09f, 0.3f);
+            coinClip = SoundSynth.Pop();
+            errorClip = SoundSynth.Error();
+            tickClip = SoundSynth.Tick();
+            crashClip = SoundSynth.Crash();
+
+            Load();
+            BuildUI();
+            RefreshKeycap();
+            RefreshHud();
+        }
+
+        void Start()
+        {
+            CheckOffline();
+            if (isNewGame) Toast("키캡을 눌러서 TP를 모으고,\n강화해서 최고의 키캡을 만들어 보세요!", 4f);
+        }
+
+        void Update()
+        {
+            float dt = Time.deltaTime;
+            if (boostLeft > 0) boostLeft = Mathf.Max(0, boostLeft - dt);
+            data.points += AutoRate() * dt;
+
+            HandleKeyboard();
+
+            // 높은 단계 키캡은 은은하게 빛남
+            if (glow != null)
+            {
+                float strength = Mathf.InverseLerp(5, KeycapData.MaxLevel, data.level);
+                var c = KeycapData.Tier(data.level).Top;
+                glow.color = new Color(c.r, c.g, c.b, strength * (0.35f + 0.15f * Mathf.Sin(Time.time * 3f)));
+            }
+
+            saveTimer += dt;
+            if (saveTimer >= 5f) { saveTimer = 0; Save(); }
+
+            hudTimer += dt;
+            if (hudTimer >= 0.1f) { hudTimer = 0; RefreshHud(); }
+
+            if (toastTimer > 0)
+            {
+                toastTimer -= Time.unscaledDeltaTime;
+                toastGroup.alpha = Mathf.Clamp01(toastTimer / 0.3f);
+            }
+        }
+
+        /// <summary>PC에서는 진짜 키보드 아무 키나 눌러도 타건! (Esc는 창 닫기)</summary>
+        void HandleKeyboard()
+        {
+#if ENABLE_LEGACY_INPUT_MANAGER
+            if (Input.GetKeyDown(KeyCode.Escape)) { DismissPanel(); return; }
+            if (!Input.anyKeyDown || openPanel != null) return;
+            if (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2)) return;
+            if (Input.touchCount > 0) return;
+            TapKeycap();
+#endif
+        }
+
+        void OnApplicationPause(bool paused)
+        {
+            if (paused) Save();
+            else if (data != null && pointsText != null) CheckOffline();
+        }
+
+        void OnApplicationQuit() => Save();
+
+        [ContextMenu("세이브 초기화")]
+        void ResetSave()
+        {
+            PlayerPrefs.DeleteKey(SaveKey);
+            data = SaveData.NewGame();
+            RefreshKeycap();
+            RefreshHud();
+        }
+
+        // ───────────────────────── 저장 / 오프라인 보상 ─────────────────────────
+
+        void Load()
+        {
+            string json = PlayerPrefs.GetString(SaveKey, "");
+            if (!string.IsNullOrEmpty(json))
+            {
+                try { data = JsonUtility.FromJson<SaveData>(json); }
+                catch { data = null; }
+            }
+            if (data == null)
+            {
+                data = SaveData.NewGame();
+                isNewGame = true;
+            }
+            data.Normalize();
+        }
+
+        void Save()
+        {
+            if (data == null) return;
+            data.lastSaveTicks = DateTime.UtcNow.Ticks;
+            PlayerPrefs.SetString(SaveKey, JsonUtility.ToJson(data));
+            PlayerPrefs.Save();
+        }
+
+        void CheckOffline()
+        {
+            long now = DateTime.UtcNow.Ticks;
+            long last = data.lastSaveTicks;
+            data.lastSaveTicks = now;
+            if (last <= 0 || now <= last) return;
+
+            double elapsed = (now - last) / (double)TimeSpan.TicksPerSecond;
+            if (elapsed < 60) return;
+            double earned = AutoRate(false) * Math.Min(elapsed, OfflineCapSeconds);
+            if (earned < 1) return;
+            ShowOfflinePopup(earned);
+        }
+
+        // ───────────────────────── 경제 ─────────────────────────
+
+        double BoostMult => boostLeft > 0 ? 2 : 1;
+        double TapGain => KeycapData.TapValue(data.level) * BoostMult;
+
+        double AutoRate(bool withBoost = true)
+        {
+            double r = data.autoLevel * KeycapData.TapValue(data.level) * KeycapData.AutoTapEfficiency;
+            return withBoost ? r * BoostMult : r;
+        }
+
+        bool Spend(double cost)
+        {
+            if (data.points < cost)
+            {
+                Fail("TP가 부족해요! 키캡을 눌러서 모아 보세요");
+                return false;
+            }
+            data.points -= cost;
+            return true;
+        }
+
+        // ───────────────────────── 플레이어 행동 ─────────────────────────
+
+        void TapKeycap()
+        {
+            double gain = TapGain;
+            data.points += gain;
+            data.totalTaps++;
+            PlaySwitch();
+            if (cap3d != null) cap3d.Press();
+            Punch(0.04f);
+            FloatText(keycapHolder.position, "+" + NumberFormat.Fmt(gain), Color.white, 56);
+            RefreshHud();
+        }
+
+        void OnEnhance()
+        {
+            if (enhancing) return;
+            if (data.level >= KeycapData.MaxLevel) { Fail("이미 최고 단계예요! 대단해요!"); return; }
+            if (!Spend(KeycapData.EnhanceCost(data.level))) return;
+            StartCoroutine(EnhanceCo());
+        }
+
+        IEnumerator EnhanceCo()
+        {
+            enhancing = true;
+            data.enhanceCount++;
+            RefreshHud();
+
+            // 두근두근 연출
+            for (int i = 0; i < 6; i++)
+            {
+                sfx.pitch = 1f + i * 0.08f;
+                sfx.PlayOneShot(tickClip);
+                if (cap3d != null) cap3d.SetShake(0.008f + i * 0.006f); // 3D 키캡만 덜덜
+                for (float t = 0; t < 0.12f; t += Time.deltaTime)
+                {
+                    if (cap3d == null)
+                    {
+                        float amp = 4 + i * 3;
+                        capVisual.anchoredPosition = new Vector2(UnityEngine.Random.Range(-amp, amp), UnityEngine.Random.Range(-amp, amp));
+                    }
+                    yield return null;
+                }
+            }
+            if (cap3d != null) cap3d.SetShake(0);
+            capVisual.anchoredPosition = Vector2.zero;
+
+            int from = data.level;
+            var result = Roll(from);
+            bool shieldUsed = false;
+            if (result == EnhanceResult.Break && data.shield)
+            {
+                result = EnhanceResult.Keep;
+                shieldUsed = true;
+            }
+            if (data.shield && from >= KeycapData.BreakFromLevel)
+                data.shield = false; // 위험 구간에서 강화하면 결과와 상관없이 방지권 1회 소모
+
+            switch (result)
+            {
+                case EnhanceResult.Success:
+                    data.level++;
+                    Play(successClip);
+                    Punch(-0.18f);
+                    if (cap3d != null) cap3d.Spin();
+                    BigResult("강화 성공!", Palette.Green);
+                    Sparkles();
+                    CheckRecord(from);
+                    break;
+                case EnhanceResult.Keep:
+                    Play(errorClip);
+                    if (shieldUsed)
+                    {
+                        BigResult("방지권 발동!", Palette.Purple);
+                        Toast("파괴 방지권이 키캡을 지켜줬어요!");
+                    }
+                    else BigResult("강화 실패", Palette.SubText);
+                    break;
+                case EnhanceResult.Break:
+                    Play(crashClip);
+                    data.breakCount++;
+                    data.level = 0;
+                    BigResult("파괴...", Palette.Pink);
+                    Shards(from);
+                    Toast($"+{from} 키캡이 부서졌어요...\n새 플라스틱 키캡으로 다시 도전!", 3f);
+                    break;
+            }
+
+            RefreshKeycap();
+            RefreshHud();
+            Save();
+            yield return new WaitForSeconds(0.25f);
+            enhancing = false;
+            RefreshHud();
+        }
+
+        static EnhanceResult Roll(int level)
+        {
+            if (UnityEngine.Random.value < KeycapData.SuccessChance(level)) return EnhanceResult.Success;
+            if (UnityEngine.Random.value < KeycapData.BreakChanceOnFail(level)) return EnhanceResult.Break;
+            return EnhanceResult.Keep;
+        }
+
+        void CheckRecord(int from)
+        {
+            if (data.level <= data.bestLevel) return;
+            int oldTier = KeycapData.TierIndex(data.bestLevel);
+            data.bestLevel = data.level;
+            if (KeycapData.TierIndex(data.level) > oldTier)
+            {
+                double bonus = Math.Ceiling(KeycapData.SellPrice(data.level) * 0.3);
+                data.points += bonus;
+                Play(discoverClip);
+                Toast($"도감 등록! {KeycapData.Tier(data.level).Name} 키캡\n보너스 +{NumberFormat.Fmt(bonus)} TP", 3f);
+            }
+            else Toast($"최고 기록 경신! +{data.level}");
+        }
+
+        void OnSell()
+        {
+            if (enhancing) return;
+            if (data.level >= SellConfirmFromLevel) ShowSellConfirm();
+            else DoSell();
+        }
+
+        void DoSell()
+        {
+            double price = KeycapData.SellPrice(data.level);
+            int sold = data.level;
+            data.points += price;
+            data.level = 0;
+            Play(coinClip);
+            FloatText(keycapHolder.position, "+" + NumberFormat.Fmt(price) + " TP", Palette.Yellow, 70);
+            Toast($"+{sold} 키캡을 {NumberFormat.Fmt(price)} TP에 팔았어요!\n새 플라스틱 키캡이 왔어요");
+            RefreshKeycap();
+            RefreshHud();
+            Save();
+        }
+
+        void OnShield()
+        {
+            if (data.shield) { Toast("이미 파괴 방지권이 있어요!\n다음 강화에서 부서지지 않아요"); return; }
+            AdService.ShowRewarded(this, panelLayer, () =>
+            {
+                data.shield = true;
+                Play(discoverClip);
+                Toast("파괴 방지권 획득!\n다음 강화 1번은 부서지지 않아요");
+                RefreshHud();
+            });
+        }
+
+        void OnBoost()
+        {
+            if (boostLeft > 0) { Toast($"부스트 진행 중! 남은 시간 {Mathf.CeilToInt(boostLeft)}초"); return; }
+            AdService.ShowRewarded(this, panelLayer, () =>
+            {
+                boostLeft = BoostSeconds;
+                Play(discoverClip);
+                Toast("60초 동안 TP 2배!");
+                RefreshHud();
+            });
+        }
+
+        // ───────────────────────── 소리 ─────────────────────────
+
+        void PlaySwitch(int type = -1)
+        {
+            sfx.pitch = UnityEngine.Random.Range(0.93f, 1.07f);
+            sfx.PlayOneShot(switchClips[type < 0 ? data.switchType : type]);
+        }
+
+        void Play(AudioClip c)
+        {
+            sfx.pitch = 1f;
+            sfx.PlayOneShot(c);
+        }
+
+        void Fail(string msg)
+        {
+            Play(errorClip);
+            Toast(msg);
+        }
+
+        // ───────────────────────── 화면 만들기 ─────────────────────────
+
+        void EnsureEventSystemAndListener()
+        {
+            if (FindAnyObjectByType<EventSystem>() == null)
+            {
+                var go = new GameObject("EventSystem", typeof(EventSystem));
+                Type module = null;
+#if ENABLE_INPUT_SYSTEM
+                module = Type.GetType("UnityEngine.InputSystem.UI.InputSystemUIInputModule, Unity.InputSystem");
+#endif
+                if (module != null) go.AddComponent(module);
+                else go.AddComponent<StandaloneInputModule>();
+            }
+            if (FindAnyObjectByType<AudioListener>() == null) gameObject.AddComponent<AudioListener>();
+        }
+
+        void BuildUI()
+        {
+            var cgo = new GameObject("Canvas", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+            cgo.layer = 5;
+            var canvas = cgo.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 10;
+            var scaler = cgo.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1080, 1920);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand; // 어떤 화면 비율에서도 전부 보이게
+            var root = (RectTransform)cgo.transform;
+
+            var bg = UI.Img(root, Palette.Bg, false);
+            UI.Stretch(bg.rectTransform);
+
+            BuildTopBar(root);
+            BuildKeycap(root);
+            BuildInfo(root);
+            BuildBottom(root);
+
+            effectsLayer = UI.Rect("Effects", root);
+            UI.Stretch(effectsLayer);
+            BuildToast(root);
+            panelLayer = UI.Rect("Panels", root);
+            UI.Stretch(panelLayer);
+        }
+
+        void BuildTopBar(RectTransform root)
+        {
+            var bar = UI.Img(root, Palette.TopBar, false).rectTransform;
+            bar.anchorMin = new Vector2(0, 1);
+            bar.anchorMax = new Vector2(1, 1);
+            bar.pivot = new Vector2(0.5f, 1);
+            bar.anchoredPosition = Vector2.zero;
+            bar.sizeDelta = new Vector2(0, 230);
+
+            pointsText = UI.Label(bar, "0 TP", 88, Color.white);
+            UI.Place(pointsText.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -30), new Vector2(1040, 115));
+            UI.AddOutline(pointsText);
+
+            subText = UI.Label(bar, "", 36, Palette.SubText);
+            UI.Place(subText.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -150), new Vector2(1040, 55));
+        }
+
+        void BuildKeycap(RectTransform root)
+        {
+            nameText = UI.Label(root, "", 68, Palette.Yellow);
+            UI.Place(nameText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0, 610), new Vector2(1040, 90));
+            UI.AddOutline(nameText, 4);
+
+            keycapHolder = UI.Rect("KeycapHolder", root);
+            UI.Place(keycapHolder, new Vector2(0.5f, 0.5f), new Vector2(0, 260), new Vector2(560, 500));
+            keycapHolder.pivot = new Vector2(0.5f, 0.5f);
+
+            glow = UI.Img(keycapHolder, Color.clear, true, 3f);
+            glow.raycastTarget = false;
+            UI.Stretch(glow.rectTransform);
+            glow.rectTransform.offsetMin = new Vector2(-50, -40);
+            glow.rectTransform.offsetMax = new Vector2(50, 40);
+
+            cap3d = Keycap3D.Create(keycapHolder, new Vector2(780, 580));
+            if (cap3d != null)
+            {
+                capVisual = cap3d.Card;
+                glow.enabled = false; // 3D 키캡은 재질 자체가 빛남
+            }
+            else
+            {
+                // 3D를 못 쓰는 기기에서는 2D 키캡
+                keycap = KeycapView.Create(keycapHolder, 96, 64, 2.5f);
+                UI.Stretch(keycap.Rect);
+                capVisual = keycap.Rect;
+            }
+
+            // 누르는 영역 (투명)
+            var hit = UI.Img(keycapHolder, Color.clear, false);
+            UI.Stretch(hit.rectTransform);
+            hit.gameObject.AddComponent<TapArea>().OnTap = TapKeycap;
+
+            hintText = UI.Label(root, "", 36, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
+            UI.Place(hintText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0, -60), new Vector2(1000, 50));
+        }
+
+        void BuildInfo(RectTransform root)
+        {
+            var box = UI.Img(root, Palette.Plate, true, 1.5f).rectTransform;
+            UI.Place(box, new Vector2(0.5f, 0.5f), new Vector2(0, -190), new Vector2(1000, 190));
+
+            successText = UI.Label(box, "", 46, Palette.Green, TextAnchor.MiddleLeft);
+            UI.Place(successText.rectTransform, new Vector2(0, 0.5f), new Vector2(40, 38), new Vector2(520, 64));
+            breakText = UI.Label(box, "", 34, Palette.SubText, TextAnchor.MiddleLeft, FontStyle.Normal);
+            UI.Place(breakText.rectTransform, new Vector2(0, 0.5f), new Vector2(40, -38), new Vector2(560, 60));
+            UI.BestFit(breakText, 18);
+            sellText = UI.Label(box, "", 40, Palette.Yellow, TextAnchor.MiddleRight);
+            UI.Place(sellText.rectTransform, new Vector2(1, 0.5f), new Vector2(-40, 0), new Vector2(380, 140));
+
+            shieldBtn = UI.Btn(root, "", Palette.Purple, 38, OnShield);
+            UI.Place(shieldBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0, -350), new Vector2(1000, 105));
+        }
+
+        void BuildBottom(RectTransform root)
+        {
+            enhanceBtn = UI.Btn(root, "", Palette.Orange, 50, OnEnhance);
+            UI.Place(enhanceBtn.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-200, 200), new Vector2(600, 170));
+            enhanceBtn.Label.resizeTextForBestFit = false;
+            enhanceBtn.Label.verticalOverflow = VerticalWrapMode.Overflow;
+
+            sellBtn = UI.Btn(root, "", Palette.Green, 46, OnSell);
+            UI.Place(sellBtn.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(310, 200), new Vector2(380, 170));
+            sellBtn.Label.resizeTextForBestFit = false;
+            sellBtn.Label.verticalOverflow = VerticalWrapMode.Overflow;
+
+            string[] labels = { "자동\n타건기", "스위치", "도감", "타건\n챌린지", "광고 보고\n2배!" };
+            Color[] colors = { Palette.Blue, Palette.Purple, Palette.Pink, Palette.Green, Palette.Orange };
+            UnityEngine.Events.UnityAction[] actions = { OpenShop, OpenSwitches, OpenCollection, OpenChallenge, OnBoost };
+            for (int i = 0; i < 5; i++)
+            {
+                var b = UI.Btn(root, labels[i], colors[i], 36, actions[i]);
+                UI.Place(b.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-412f + i * 206f, 40), new Vector2(194, 135));
+                if (i == 3) challengeBtn = b;
+                if (i == 4) boostBtn = b;
+            }
+        }
+
+        void BuildToast(RectTransform root)
+        {
+            var box = UI.Img(root, new Color(0, 0, 0, 0.85f), true, 1.5f);
+            box.raycastTarget = false;
+            UI.Place(box.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 395), new Vector2(960, 150)); // 강화 버튼 바로 위 빈 공간
+            toastGroup = box.gameObject.AddComponent<CanvasGroup>();
+            toastGroup.blocksRaycasts = false;
+            toastGroup.alpha = 0;
+            toastText = UI.Label(box.transform, "", 40, Color.white);
+            UI.Stretch(toastText.rectTransform);
+            toastText.rectTransform.offsetMin = new Vector2(20, 10);
+            toastText.rectTransform.offsetMax = new Vector2(-20, -10);
+            UI.BestFit(toastText, 20);
+        }
+
+        // ───────────────────────── 화면 갱신 ─────────────────────────
+
+        void RefreshKeycap()
+        {
+            if (cap3d != null) { cap3d.Set(data.level); cap3d.SetSwitch((SwitchType)data.switchType); }
+            else keycap.Set(data.level);
+            nameText.text = KeycapData.FullName(data.level);
+        }
+
+        void RefreshHud()
+        {
+            if (pointsText == null) return;
+            int lv = data.level;
+            pointsText.text = NumberFormat.Fmt(data.points) + " TP";
+
+            string sub = $"최고 기록 +{data.bestLevel}";
+            if (data.autoLevel > 0) sub += $"  ·  자동 +{NumberFormat.Rate(AutoRate())}/초";
+            if (boostLeft > 0) sub += $"  ·  <color=#FFE066>2배 {Mathf.CeilToInt(boostLeft)}초</color>";
+            subText.text = sub;
+
+            hintText.text = $"키캡을 눌러 TP 모으기!  (한 번에 +{NumberFormat.Fmt(TapGain)})";
+
+            bool max = lv >= KeycapData.MaxLevel;
+            successText.text = max ? "최고 단계 달성!" : $"성공 확률 {NumberFormat.Percent(KeycapData.SuccessChance(lv))}";
+            float brk = KeycapData.BreakChanceTotal(lv);
+            if (max) breakText.text = "더 이상 강화할 수 없어요";
+            else if (brk <= 0) breakText.text = $"실패해도 안 부서져요 (+{KeycapData.BreakFromLevel}부터 위험!)";
+            else if (data.shield) breakText.text = $"<color=#C9A8FF>파괴 확률 {NumberFormat.Percent(brk)} → 방지권이 막아줘요</color>";
+            else breakText.text = $"<color=#FF7BA8>파괴 확률 {NumberFormat.Percent(brk)}</color>";
+            sellText.text = $"판매가\n{NumberFormat.Fmt(KeycapData.SellPrice(lv))} TP";
+
+            double cost = KeycapData.EnhanceCost(lv);
+            enhanceBtn.Label.text = max ? "최고 단계!" : $"강화하기\n<size=40>{NumberFormat.Fmt(cost)} TP</size>";
+            enhanceBtn.Image.color = (!max && !enhancing && data.points >= cost) ? Palette.Orange : Palette.Disabled;
+            sellBtn.Label.text = $"판매하기\n<size=36>+{NumberFormat.Fmt(KeycapData.SellPrice(lv))}</size>";
+            sellBtn.Image.color = enhancing ? Palette.Disabled : Palette.Green;
+
+            bool danger = lv >= KeycapData.BreakFromLevel && !max;
+            shieldBtn.Image.gameObject.SetActive(danger || data.shield);
+            shieldBtn.Label.text = data.shield ? "파괴 방지권 보유 중 (다음 강화 1회)" : "광고 보고 파괴 방지권 받기";
+            shieldBtn.Image.color = data.shield ? Palette.Disabled : Palette.Purple;
+
+            ResetChallengeDay();
+            int left = ChallengeLeft;
+            challengeBtn.Label.text = left > 0 ? $"챌린지\n<size=30>오늘 {left}번</size>"
+                : !data.challengeAdUsed ? "챌린지\n<size=30>광고 +1</size>" : "챌린지\n<size=30>내일 또!</size>";
+            challengeBtn.Image.color = left > 0 ? Palette.Green : !data.challengeAdUsed ? KeycapTier.Hex("#2F9A62") : Palette.Disabled;
+
+            boostBtn.Label.text = boostLeft > 0 ? $"부스트\n{Mathf.CeilToInt(boostLeft)}초" : "광고 보고\n2배!";
+            boostBtn.Image.color = boostLeft > 0 ? Palette.Disabled : Palette.Orange;
+        }
+
+        void Toast(string msg, float seconds = 2f)
+        {
+            toastText.text = msg;
+            toastGroup.alpha = 1;
+            toastTimer = seconds;
+        }
+
+        void Punch(float amount)
+        {
+            if (cap3d != null) return; // 3D 키캡은 자체 눌림/회전 애니메이션 사용
+            if (punchCo != null) StopCoroutine(punchCo);
+            punchCo = StartCoroutine(PunchRoutine(amount));
+        }
+
+        IEnumerator PunchRoutine(float amount)
+        {
+            var t = capVisual;
+            float dur = amount > 0 ? 0.1f : 0.3f;
+            for (float x = 0; x < dur; x += Time.unscaledDeltaTime)
+            {
+                t.localScale = Vector3.one * (1f - amount * Mathf.Sin(x / dur * Mathf.PI));
+                yield return null;
+            }
+            t.localScale = Vector3.one;
+            punchCo = null;
+        }
+
+        void FloatText(Vector3 worldPos, string msg, Color color, int size) =>
+            StartCoroutine(FloatCo(worldPos, msg, color, size, new Vector2(UnityEngine.Random.Range(-160f, 160f), 120f), 170f, 0.8f));
+
+        IEnumerator FloatCo(Vector3 worldPos, string msg, Color color, int size, Vector2 offset, float rise, float dur)
+        {
+            var t = UI.Label(effectsLayer, msg, size, color);
+            t.horizontalOverflow = HorizontalWrapMode.Overflow;
+            UI.AddOutline(t);
+            var rt = t.rectTransform;
+            rt.sizeDelta = new Vector2(600, size * 1.5f);
+            rt.position = worldPos;
+            Vector3 start = rt.localPosition + (Vector3)offset;
+            for (float x = 0; x < dur; x += Time.unscaledDeltaTime)
+            {
+                float k = x / dur;
+                rt.localPosition = start + new Vector3(0, rise * k, 0);
+                t.color = new Color(color.r, color.g, color.b, 1f - k * k);
+                yield return null;
+            }
+            Destroy(t.gameObject);
+        }
+
+        void BigResult(string msg, Color color) => StartCoroutine(BigResultCo(msg, color));
+
+        IEnumerator BigResultCo(string msg, Color color)
+        {
+            var t = UI.Label(effectsLayer, msg, 120, color);
+            t.horizontalOverflow = HorizontalWrapMode.Overflow;
+            UI.AddOutline(t, 6);
+            var rt = t.rectTransform;
+            rt.sizeDelta = new Vector2(1000, 180);
+            rt.position = keycapHolder.position;
+            const float dur = 1.2f;
+            for (float x = 0; x < dur; x += Time.unscaledDeltaTime)
+            {
+                float k = x / dur;
+                float s = k < 0.15f ? Mathf.Lerp(0.4f, 1.15f, k / 0.15f) : Mathf.Lerp(1.15f, 1f, (k - 0.15f) * 4f);
+                rt.localScale = Vector3.one * s;
+                t.color = new Color(color.r, color.g, color.b, k < 0.7f ? 1f : 1f - (k - 0.7f) / 0.3f);
+                yield return null;
+            }
+            Destroy(t.gameObject);
+        }
+
+        void Sparkles()
+        {
+            for (int i = 0; i < 10; i++)
+            {
+                float a = i / 10f * Mathf.PI * 2;
+                var off = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 300f;
+                StartCoroutine(FloatCo(keycapHolder.position, "★", Palette.Yellow, 64, off, 80f, 0.9f));
+            }
+        }
+
+        void Shards(int brokenLevel)
+        {
+            var c = KeycapData.Tier(brokenLevel).Side;
+            for (int i = 0; i < 12; i++)
+            {
+                var off = new Vector2(UnityEngine.Random.Range(-260f, 260f), UnityEngine.Random.Range(-160f, 200f));
+                StartCoroutine(FloatCo(keycapHolder.position, "■", c, UnityEngine.Random.Range(36, 70), off, -260f, 0.9f));
+            }
+        }
+
+        // ───────────────────────── 팝업 창 ─────────────────────────
+
+        RectTransform OpenPanel(string title, float height, bool closeButton = true, Action onDismiss = null)
+        {
+            ClosePanel();
+            var root = UI.Rect("Panel", panelLayer);
+            UI.Stretch(root);
+            openPanel = root.gameObject;
+            panelDismiss = onDismiss;
+
+            var dim = UI.Img(root, new Color(0, 0, 0, 0.65f), false);
+            UI.Stretch(dim.rectTransform);
+            var dimBtn = dim.gameObject.AddComponent<Button>();
+            dimBtn.transition = Selectable.Transition.None;
+            dimBtn.onClick.AddListener(DismissPanel);
+
+            var win = UI.Img(root, Palette.Window, true, 2f).rectTransform;
+            UI.Place(win, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(940, height));
+
+            var t = UI.Label(win, title, 58, Color.white);
+            UI.Place(t.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -40), new Vector2(860, 80));
+
+            if (closeButton)
+            {
+                var close = UI.Btn(win, "닫기", Palette.Disabled, 44, DismissPanel);
+                UI.Place(close.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(400, 110));
+            }
+            return win;
+        }
+
+        void ClosePanel()
+        {
+            if (openPanel != null) Destroy(openPanel);
+            openPanel = null;
+            panelDismiss = null;
+        }
+
+        void DismissPanel()
+        {
+            if (openPanel == null || AdService.IsShowing) return;
+            if (challenge != null) return; // 챌린지 도중에는 Esc로 못 나감
+            var a = panelDismiss;
+            ClosePanel();
+            a?.Invoke();
+        }
+
+        RectTransform Row(RectTransform win, float top, string title, string desc, float textWidth = 540)
+        {
+            var row = UI.Img(win, Palette.Row).rectTransform;
+            UI.Place(row, new Vector2(0.5f, 1), new Vector2(0, top), new Vector2(860, 190));
+
+            var t = UI.Label(row, title, 44, Color.white, TextAnchor.MiddleLeft);
+            UI.Place(t.rectTransform, new Vector2(0, 0.5f), new Vector2(30, 32), new Vector2(textWidth, 60));
+            var d = UI.Label(row, desc, 30, Palette.SubText, TextAnchor.MiddleLeft, FontStyle.Normal);
+            UI.Place(d.rectTransform, new Vector2(0, 0.5f), new Vector2(30, -38), new Vector2(textWidth, 80));
+            UI.BestFit(d, 18);
+            return row;
+        }
+
+        void OpenShop()
+        {
+            var win = OpenPanel("자동 타건기", 620);
+            bool max = data.autoLevel >= KeycapData.MaxAutoLevel;
+            string desc = max ? "최고 레벨이에요!"
+                : $"1초에 {data.autoLevel}번 → {data.autoLevel + 1}번 자동으로 눌러줘요\n(꺼 둔 동안에도 최대 2시간 모아요)";
+            var row = Row(win, -160, $"자동 타건기 Lv.{data.autoLevel}", desc);
+            double cost = KeycapData.AutoCost(data.autoLevel);
+            string label = max ? "MAX" : NumberFormat.Fmt(cost) + " TP";
+            Color color = max ? Palette.Disabled : (data.points >= cost ? Palette.Green : Palette.Disabled);
+            var b = UI.Btn(row, label, color, 40, () =>
+            {
+                if (max || !Spend(cost)) return;
+                data.autoLevel++;
+                Play(coinClip);
+                OpenShop();
+                RefreshHud();
+            });
+            UI.Place(b.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-25, 0), new Vector2(250, 130));
+        }
+
+        void OpenSwitches()
+        {
+            var win = OpenPanel("스위치 (타건 소리)", 1000);
+            for (int i = 0; i < 3; i++)
+            {
+                int type = i;
+                var row = Row(win, -160 - i * 220, KeycapData.SwitchNames[i], KeycapData.SwitchDescs[i], 390);
+
+                var listen = UI.Btn(row, "듣기", Palette.Blue, 36, () => PlaySwitch(type));
+                UI.Place(listen.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-290, 0), new Vector2(140, 120));
+
+                bool owned = data.ownedSwitch[type];
+                bool inUse = data.switchType == type;
+                double cost = KeycapData.SwitchCosts[type];
+                string label = inUse ? "사용 중" : owned ? "선택" : NumberFormat.Fmt(cost) + " TP";
+                Color color = inUse ? Palette.Disabled : (owned || data.points >= cost) ? Palette.Green : Palette.Disabled;
+
+                var act = UI.Btn(row, label, color, 38, () =>
+                {
+                    if (data.switchType == type) return;
+                    if (!data.ownedSwitch[type])
+                    {
+                        if (!Spend(cost)) return;
+                        data.ownedSwitch[type] = true;
+                    }
+                    data.switchType = type;
+                    RefreshKeycap();
+                    PlaySwitch(type);
+                    OpenSwitches();
+                    RefreshHud();
+                });
+                UI.Place(act.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-25, 0), new Vector2(250, 120));
+            }
+        }
+
+        void OpenCollection()
+        {
+            var win = OpenPanel("키캡 도감", 1180);
+            int bestTier = KeycapData.TierIndex(data.bestLevel);
+            var count = UI.Label(win, $"모은 키캡 {bestTier + 1} / {KeycapData.Tiers.Length}  ·  최고 기록 +{data.bestLevel}", 36, Palette.Yellow);
+            UI.Place(count.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -125), new Vector2(860, 55));
+
+            for (int i = 0; i < KeycapData.Tiers.Length; i++)
+            {
+                int c = i % 4, r = i / 4;
+                var cap = KeycapView.Create(win, 30, 22);
+                UI.Place(cap.Rect, new Vector2(0.5f, 1), new Vector2(-330 + c * 220, -205 - r * 205), new Vector2(195, 175));
+                if (i <= bestTier) cap.SetTier(i);
+                else cap.SetUnknown();
+            }
+
+            var stats = UI.Label(win,
+                $"누른 횟수 {NumberFormat.Fmt(data.totalTaps)}번  ·  강화 {NumberFormat.Fmt(data.enhanceCount)}번  ·  부서진 키캡 {data.breakCount}개",
+                30, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
+            UI.Place(stats.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 175), new Vector2(880, 50));
+            UI.BestFit(stats, 18);
+        }
+
+        // ───────────────────────── 타건 챌린지 ─────────────────────────
+
+        static int Today => (int)(DateTime.Now.Date.Ticks / TimeSpan.TicksPerDay);
+
+        void ResetChallengeDay()
+        {
+            if (data.challengeDay == Today) return;
+            data.challengeDay = Today;
+            data.challengePlays = 0;
+            data.challengeAdUsed = false;
+        }
+
+        int ChallengeLeft => Mathf.Max(0, KeycapData.ChallengeFreePerDay + (data.challengeAdUsed ? 1 : 0) - data.challengePlays);
+
+        static string MedalColor(int medal) => medal == 3 ? "#FFE066" : medal == 2 ? "#DDE3F5" : medal == 1 ? "#E0A070" : "#B8BEE8";
+
+        void OpenChallenge()
+        {
+            ResetChallengeDay();
+            var win = OpenPanel("타건 챌린지", 1240);
+
+            var rule = UI.Label(win,
+                "30초 동안 <color=#FFE066>불이 들어온 키캡</color>을 빨리 눌러요!\n콤보가 쌓이면 점수가 더 많이 올라가고,\n틀리면 콤보가 끊겨요.",
+                38, Color.white);
+            UI.Place(rule.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -130), new Vector2(860, 170));
+
+            for (int m = 1; m <= 3; m++)
+            {
+                var row = UI.Img(win, Palette.Row).rectTransform;
+                UI.Place(row, new Vector2(0.5f, 1), new Vector2(0, -330 - (m - 1) * 125), new Vector2(860, 110));
+                var name = UI.Label(row, $"<color={MedalColor(m)}>{KeycapData.MedalNames[m]}</color>  {KeycapData.MedalScores[m]}점 이상", 38, Color.white, TextAnchor.MiddleLeft);
+                UI.Place(name.rectTransform, new Vector2(0, 0.5f), new Vector2(30, 0), new Vector2(460, 90));
+                string reward = $"{NumberFormat.Fmt(KeycapData.ChallengeReward(KeycapData.MedalScores[m], data.bestLevel))} TP~";
+                if (m == 3) reward += "\n<size=28>+ 파괴 방지권</size>";
+                var r = UI.Label(row, reward, 36, Palette.Yellow, TextAnchor.MiddleRight);
+                UI.Place(r.rectTransform, new Vector2(1, 0.5f), new Vector2(-30, 0), new Vector2(360, 100));
+            }
+
+            int left = ChallengeLeft;
+            var info = UI.Label(win,
+                $"내 최고 점수 {data.challengeBest}점  ·  오늘 남은 도전 {left}번\n<size=28>보상은 최고 기록 키캡이 높을수록 커져요</size>",
+                34, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
+            UI.Place(info.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -720), new Vector2(860, 110));
+
+            UIButton go;
+            if (left > 0) go = UI.Btn(win, "시작!", Palette.Green, 56, StartChallenge);
+            else if (!data.challengeAdUsed)
+                go = UI.Btn(win, "광고 보고 1번 더!", Palette.Orange, 48, () =>
+                    AdService.ShowRewarded(this, panelLayer, () => { data.challengeAdUsed = true; StartChallenge(); }));
+            else go = UI.Btn(win, "내일 다시 도전할 수 있어요", Palette.Disabled, 40, () => Fail("오늘 도전을 다 했어요! 내일 또 만나요"));
+            UI.Place(go.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 180), new Vector2(700, 150));
+        }
+
+        void StartChallenge()
+        {
+            ResetChallengeDay();
+            if (ChallengeLeft <= 0) { OpenChallenge(); return; }
+            data.challengePlays++;
+            Save();
+            ClosePanel();
+            challenge = TapChallenge.Create(panelLayer,
+                pitch => { sfx.pitch = pitch; sfx.PlayOneShot(switchClips[data.switchType]); },
+                () => Play(errorClip),
+                () => Play(tickClip),
+                OnChallengeFinished);
+            openPanel = challenge.gameObject; // 챌린지 중에는 본 게임 키보드 입력 막기
+            RefreshHud();
+        }
+
+        void OnChallengeFinished(int score)
+        {
+            challenge = null;
+            int medal = KeycapData.Medal(score);
+            double reward = KeycapData.ChallengeReward(score, data.bestLevel);
+            bool record = score > data.challengeBest;
+            if (record) data.challengeBest = score;
+            bool shieldGot = medal == 3 && !data.shield;
+            if (shieldGot) data.shield = true;
+            data.points += reward;
+            Save();
+            Play(medal > 0 ? discoverClip : coinClip);
+
+            var win = OpenPanel(record && score > 0 ? "새 기록!" : "챌린지 끝!", 1000, false); // 챌린지 화면도 같이 닫힘
+            var s = UI.Label(win, $"{score}점", 150, Color.white);
+            UI.Place(s.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -130), new Vector2(860, 190));
+            UI.AddOutline(s, 5);
+            string medalLine = medal > 0
+                ? $"<color={MedalColor(medal)}>{KeycapData.MedalNames[medal]}</color> 획득!"
+                : $"동메달까지 {KeycapData.MedalScores[1] - score}점! 다음엔 할 수 있어요";
+            var m = UI.Label(win, medalLine, 48, Color.white);
+            UI.Place(m.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -330), new Vector2(860, 80));
+            UI.BestFit(m, 24);
+            string rewardLine = $"<color=#FFE066>+{NumberFormat.Fmt(reward)} TP</color>";
+            if (shieldGot) rewardLine += "\n<color=#C9A8FF>+ 파괴 방지권</color>";
+            var r = UI.Label(win, rewardLine, 50, Color.white);
+            UI.Place(r.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -430), new Vector2(860, 160));
+
+            int left = ChallengeLeft;
+            var again = left > 0
+                ? UI.Btn(win, $"다시 하기\n<size=32>오늘 {left}번 남음</size>", Palette.Green, 44, StartChallenge)
+                : !data.challengeAdUsed
+                    ? UI.Btn(win, "광고 보고\n1번 더!", Palette.Orange, 44, () =>
+                        AdService.ShowRewarded(this, panelLayer, () => { data.challengeAdUsed = true; StartChallenge(); }))
+                    : UI.Btn(win, "내일 또 만나요", Palette.Disabled, 44, ClosePanel);
+            UI.Place(again.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 60), new Vector2(400, 150));
+            var ok = UI.Btn(win, "확인", Palette.Blue, 48, ClosePanel);
+            UI.Place(ok.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 60), new Vector2(400, 150));
+            RefreshHud();
+        }
+
+        void ShowSellConfirm()
+        {
+            double price = KeycapData.SellPrice(data.level);
+            var win = OpenPanel("정말 팔까요?", 640, false);
+            var msg = UI.Label(win, $"{KeycapData.FullName(data.level)}을(를)\n<color=#FFE066>{NumberFormat.Fmt(price)} TP</color>에 팔아요.\n팔면 +0 키캡부터 다시 시작해요.", 42, Color.white);
+            UI.Place(msg.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -140), new Vector2(860, 240));
+
+            var no = UI.Btn(win, "안 팔래요", Palette.Disabled, 44, ClosePanel);
+            UI.Place(no.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 50), new Vector2(400, 140));
+            var yes = UI.Btn(win, "팔기!", Palette.Green, 48, () => { ClosePanel(); DoSell(); });
+            UI.Place(yes.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 50), new Vector2(400, 140));
+        }
+
+        void ShowOfflinePopup(double earned)
+        {
+            void Claim(double amount)
+            {
+                data.points += amount;
+                Play(discoverClip);
+                Toast($"+{NumberFormat.Fmt(amount)} TP 받았어요!");
+                RefreshHud();
+            }
+
+            var win = OpenPanel("다녀오셨군요!", 760, false, () => Claim(earned));
+            var msg = UI.Label(win, $"자리를 비운 동안 자동 타건기가\n<color=#FFE066>{NumberFormat.Fmt(earned)} TP</color>를 모았어요!", 46, Color.white);
+            UI.Place(msg.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -170), new Vector2(860, 220));
+
+            var take = UI.Btn(win, "받기", Palette.Blue, 46, () => { ClosePanel(); Claim(earned); });
+            UI.Place(take.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 60), new Vector2(400, 150));
+
+            var ad = UI.Btn(win, "광고 보고\n2배 받기!", Palette.Orange, 44, () =>
+                AdService.ShowRewarded(this, panelLayer, () => { ClosePanel(); Claim(earned * 2); }));
+            UI.Place(ad.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 60), new Vector2(400, 150));
+        }
+    }
+}

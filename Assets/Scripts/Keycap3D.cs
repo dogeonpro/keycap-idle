@@ -1,0 +1,498 @@
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace KeycapIdle
+{
+    /// <summary>
+    /// 실사풍 3D 키캡 (제품 사진 느낌).
+    /// - 체리 프로파일 비슷한 키캡: 아래가 넓고, 윗면은 원통형으로 오목, 모서리 둥근 필렛
+    /// - 기계식 스위치 위에 꽂혀 있음 (투명 상부 하우징 + 십자 축 + 하부 하우징)
+    /// - 밝은 스튜디오 바닥, 부드러운 그림자, 윗면에 인쇄된 글자
+    ///
+    /// 모양·조명·재질을 전부 코드로 만들고, 전용 카메라로 찍은 화면을 UI(RawImage)에 보여 줍니다.
+    /// Blender 등에서 만든 진짜 모델(.fbx)을 쓰고 싶으면 MakeCapMesh 대신 그 메시를 넣으면 됩니다.
+    /// </summary>
+    public class Keycap3D : MonoBehaviour
+    {
+        const int Layer = 31;          // 3D 키캡 전용 레이어
+        const int LegendLayer = 30;    // 윗면 글자 텍스처를 만드는 전용 레이어
+
+        // 키캡 치수 (1 = 키캡 아랫면 너비)
+        const float CapH = 0.56f, CapTopW = 0.72f, CapTopD = 0.68f, TopShiftZ = 0.04f, Dish = 0.035f, Fillet = 0.07f;
+        const float CapRestY = 0.36f;  // 스위치 위에 얹힌 높이
+        const float PressDepth = 0.1f, PressTime = 0.12f, SpinTime = 0.7f;
+
+        static readonly Color Studio = KeycapTier.Hex("#E7E3DD");    // 스튜디오 바닥색
+        static readonly float[] GrainByTier = { 0.5f, 0.15f, 1f, 0.3f, 0f, 0f, 0.8f, 0.35f, 0.2f, 0f, 0f, 0.1f };
+
+        /// <summary>UI에 붙는 카드(둥근 사각형).</summary>
+        public RectTransform Card { get; private set; }
+
+        Camera cam, legendCam;
+        Transform rig, cap, stem;
+        MeshRenderer capRenderer;
+        Material opaqueMat, glassMat, stemMat;
+        RenderTexture rt, legendRT;
+        Text legendText;
+        float pressT, spinT, glow, shake;
+        int tierIndex;
+        Color baseColor;
+
+        /// <summary>셰이더를 못 쓰는 환경이면 null (그때는 2D 키캡으로 대체).</summary>
+        public static Keycap3D Create(RectTransform parent, Vector2 size)
+        {
+            var lit = Resources.Load<Shader>("KeycapLit");
+            var glass = Resources.Load<Shader>("KeycapGlass");
+            var blob = Resources.Load<Shader>("KeycapBlob");
+            if (lit == null || glass == null || blob == null || !lit.isSupported || !glass.isSupported) return null;
+
+            var root = new GameObject("Keycap3D");
+            root.transform.position = new Vector3(0, -1000, 0); // 메인 카메라에서 멀리
+            var k = root.AddComponent<Keycap3D>();
+            k.Build(lit, glass, blob, parent, size);
+            return k;
+        }
+
+        void Build(Shader lit, Shader glass, Shader blob, RectTransform parent, Vector2 size)
+        {
+            rig = transform;
+            opaqueMat = new Material(lit);
+            glassMat = new Material(glass);
+            BuildLegendMaker();
+            opaqueMat.SetTexture("_LegendTex", legendRT);
+            glassMat.SetTexture("_LegendTex", legendRT);
+
+            // 스튜디오 바닥 (화면을 가득 채우는 큰 판)
+            var floorMat = MakeMat(lit, Studio, 0, 0.12f);
+            NewPart("Floor", MakeQuad(60f), floorMat, rig);
+
+            // 바닥에 닿는 부드러운 그림자
+            var blobMat = new Material(blob);
+            blobMat.SetTexture("_MainTex", MakeBlobTexture());
+            blobMat.SetFloat("_Strength", 0.55f);
+            var blobT = NewPart("ContactShadow", MakeQuad(1.7f), blobMat, rig);
+            blobT.localPosition = new Vector3(0.05f, 0.002f, 0.08f);
+            blobT.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            // 기계식 스위치: 하부 하우징(불투명) + 상부 하우징(투명) + 십자 축
+            var housingMat = MakeMat(lit, KeycapTier.Hex("#2A2A2E"), 0, 0.45f);
+            NewPart("SwitchBottom", MakeCapMesh(0.78f, 0.78f, 0.06f, 0.76f, 0.76f, 0.06f, 0.2f, 0f, 0f, 0.015f, false), housingMat, rig);
+            var topHousingMat = MakeMat(glass, new Color(0.95f, 0.97f, 1f, 0.35f), 0, 0.95f);
+            var topHousing = NewPart("SwitchTop", MakeCapMesh(0.74f, 0.74f, 0.08f, 0.56f, 0.6f, 0.1f, 0.2f, 0f, 0f, 0.03f, false), topHousingMat, rig);
+            topHousing.localPosition = new Vector3(0, 0.2f, 0);
+            stemMat = MakeMat(lit, Color.red, 0, 0.55f);
+            var stemRoot = new GameObject("Stem") { layer = Layer }.transform;
+            stemRoot.SetParent(rig, false);
+            NewPart("StemX", MakeCapMesh(0.26f, 0.07f, 0.01f, 0.26f, 0.07f, 0.01f, 0.22f, 0f, 0f, 0f, false), stemMat, stemRoot);
+            NewPart("StemZ", MakeCapMesh(0.07f, 0.26f, 0.01f, 0.07f, 0.26f, 0.01f, 0.22f, 0f, 0f, 0f, false), stemMat, stemRoot);
+            stemRoot.localPosition = new Vector3(0, 0.28f, 0);
+            stem = stemRoot;
+
+            // 키캡
+            cap = NewPart("Cap", MakeCapMesh(1f, 1f, 0.12f, CapTopW, CapTopD, 0.16f, CapH, Dish, TopShiftZ, Fillet, true), opaqueMat, rig);
+            capRenderer = cap.GetComponent<MeshRenderer>();
+
+            // 카메라: 살짝 위 앞에서 내려다보는 제품 사진 구도
+            var camGo = new GameObject("Keycap3D_Camera") { layer = Layer };
+            camGo.transform.SetParent(rig, false);
+            camGo.transform.localPosition = new Vector3(0, 2.0f, -3.1f);
+            camGo.transform.LookAt(rig.position + new Vector3(0, 0.45f, 0.1f));
+            cam = camGo.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = Studio;
+            cam.cullingMask = 1 << Layer;
+            cam.fieldOfView = 28;
+            cam.nearClipPlane = 0.1f;
+            cam.farClipPlane = 60f;
+            cam.allowHDR = false;
+            int w = 1024, h = Mathf.RoundToInt(1024 * size.y / size.x);
+            rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { antiAliasing = 8, name = "Keycap3D_RT" };
+            rt.Create();
+            cam.targetTexture = rt;
+
+            // 조명: 왼쪽 위 메인(부드러운 그림자) + 오른쪽 보조 + 뒤 테두리
+            var key = AddLight(new Vector3(52, 28, 0), new Color(1f, 0.97f, 0.93f), 0.95f);
+            key.shadows = LightShadows.Soft;
+            key.shadowStrength = 0.55f;
+            key.shadowResolution = UnityEngine.Rendering.LightShadowResolution.VeryHigh;
+            key.shadowBias = 0.02f;
+            key.shadowNormalBias = 0.2f;
+            AddLight(new Vector3(30, -140, 0), new Color(0.85f, 0.9f, 1f), 0.35f);
+            AddLight(new Vector3(15, 180, 0), Color.white, 0.45f);
+            QualitySettings.shadowDistance = Mathf.Max(QualitySettings.shadowDistance, 12f);
+
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(0.62f, 0.63f, 0.66f);
+            RenderSettings.ambientEquatorColor = new Color(0.55f, 0.54f, 0.53f);
+            RenderSettings.ambientGroundColor = new Color(0.42f, 0.41f, 0.4f);
+            RenderSettings.defaultReflectionMode = UnityEngine.Rendering.DefaultReflectionMode.Custom;
+            RenderSettings.customReflectionTexture = MakeEnvironment();
+            RenderSettings.reflectionIntensity = 1f;
+
+            // UI 카드: 둥근 사진 액자 안에 3D 화면
+            var card = UI.Img(parent, Studio, true, 2.5f);
+            card.raycastTarget = false;
+            card.gameObject.name = "Keycap3D_Card";
+            UI.Place(card.rectTransform, new Vector2(0.5f, 0.5f), Vector2.zero, size);
+            card.gameObject.AddComponent<Mask>().showMaskGraphic = true;
+            Card = card.rectTransform;
+
+            var img = UI.Rect("View", Card).gameObject.AddComponent<RawImage>();
+            img.texture = rt;
+            img.raycastTarget = false;
+            UI.Stretch(img.rectTransform);
+
+            // 사진처럼 가장자리를 살짝 어둡게 (비네팅)
+            var vignette = UI.Rect("Vignette", Card).gameObject.AddComponent<RawImage>();
+            vignette.texture = MakeVignette();
+            vignette.raycastTarget = false;
+            UI.Stretch(vignette.rectTransform);
+        }
+
+        void OnDestroy()
+        {
+            if (rt != null) rt.Release();
+            if (legendRT != null) legendRT.Release();
+        }
+
+        public void Set(int level)
+        {
+            tierIndex = KeycapData.TierIndex(level);
+            var tier = KeycapData.Tiers[tierIndex];
+            var look = KeycapData.Looks[tierIndex];
+            bool glassy = look.Alpha < 0.99f;
+
+            var m = glassy ? glassMat : opaqueMat;
+            capRenderer.sharedMaterial = m;
+            capRenderer.shadowCastingMode = glassy
+                ? UnityEngine.Rendering.ShadowCastingMode.Off
+                : UnityEngine.Rendering.ShadowCastingMode.On;
+            baseColor = tier.Top;
+            baseColor.a = look.Alpha;
+            m.SetColor("_Color", baseColor);
+            m.SetFloat("_Metallic", look.Metallic);
+            m.SetFloat("_Glossiness", look.Smooth);
+            m.SetColor("_LegendColor", tier.Text);
+            if (m.HasProperty("_Grain")) m.SetFloat("_Grain", GrainByTier[tierIndex]);
+            glow = look.Glow;
+
+            RenderLegend(tier.Name);
+        }
+
+        /// <summary>스위치 종류에 따라 십자 축 색이 바뀜 (적축/갈축/청축).</summary>
+        public void SetSwitch(SwitchType type)
+        {
+            string hex = type == SwitchType.Red ? "#E2363F" : type == SwitchType.Brown ? "#8A5A35" : "#2F6FD8";
+            stemMat.SetColor("_Color", KeycapTier.Hex(hex));
+        }
+
+        public void Press() => pressT = PressTime;
+        public void Spin() => spinT = SpinTime;
+
+        /// <summary>강화 중 덜덜 떨림 세기 (0이면 멈춤).</summary>
+        public void SetShake(float amount) => shake = amount;
+
+        void Update()
+        {
+            float dt = Time.unscaledDeltaTime;
+            pressT = Mathf.Max(0, pressT - dt);
+            spinT = Mathf.Max(0, spinT - dt);
+
+            float press = pressT / PressTime;
+            var pos = new Vector3(0, CapRestY - PressDepth * press, 0);
+            if (shake > 0) pos += new Vector3(Random.Range(-shake, shake), Random.Range(0, shake * 0.5f), Random.Range(-shake, shake));
+            cap.localPosition = pos;
+            stem.localPosition = new Vector3(0, 0.28f - PressDepth * press, 0);
+
+            float yaw = Mathf.Sin(Time.time * 0.8f) * 4f;
+            if (spinT > 0)
+            {
+                float k = 1f - spinT / SpinTime;
+                yaw += 360f * (1f - (1f - k) * (1f - k));
+            }
+            cap.localRotation = Quaternion.Euler(0, yaw, 0);
+
+            var m = capRenderer.sharedMaterial;
+            var col = baseColor;
+            if (tierIndex == 10) // 오로라: 색이 천천히 변함
+            {
+                var hsv = Color.HSVToRGB(Mathf.Repeat(Time.time * 0.08f, 1f), 0.45f, 1f);
+                col = new Color(hsv.r, hsv.g, hsv.b, baseColor.a);
+                m.SetColor("_Color", col);
+            }
+            float pulse = 0.75f + 0.25f * Mathf.Sin(Time.time * 3f);
+            m.SetColor("_EmissionColor", col * (glow * pulse));
+        }
+
+        // ───────────────────────── 윗면 글자 ─────────────────────────
+
+        /// <summary>글자를 텍스처로 찍어서 키캡 윗면에 '인쇄'합니다 (곡면을 따라 휘어 보임).</summary>
+        void BuildLegendMaker()
+        {
+            legendRT = new RenderTexture(512, 512, 0, RenderTextureFormat.ARGB32) { name = "Keycap3D_Legend", wrapMode = TextureWrapMode.Clamp };
+            legendRT.Create();
+
+            var root = new GameObject("LegendMaker") { layer = LegendLayer };
+            root.transform.SetParent(rig, false);
+            root.transform.localPosition = new Vector3(0, 0, 500);
+
+            var canvasGo = new GameObject("LegendCanvas", typeof(RectTransform), typeof(Canvas)) { layer = LegendLayer };
+            canvasGo.transform.SetParent(root.transform, false);
+            var canvas = canvasGo.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.WorldSpace;
+            var crt = (RectTransform)canvasGo.transform;
+            crt.sizeDelta = new Vector2(200, 200);
+            crt.localScale = Vector3.one * 0.01f; // 2 x 2 월드 크기
+
+            legendText = UI.Label(crt, "", 64, Color.white);
+            legendText.gameObject.layer = LegendLayer;
+            UI.Anchors(legendText.rectTransform, 0.12f, 0.2f, 0.88f, 0.8f);
+            UI.BestFit(legendText, 10);
+
+            var camGo = new GameObject("LegendCam") { layer = LegendLayer };
+            camGo.transform.SetParent(root.transform, false);
+            camGo.transform.localPosition = new Vector3(0, 0, -5);
+            legendCam = camGo.AddComponent<Camera>();
+            legendCam.orthographic = true;
+            legendCam.orthographicSize = 1f;
+            legendCam.clearFlags = CameraClearFlags.SolidColor;
+            legendCam.backgroundColor = new Color(0, 0, 0, 0);
+            legendCam.cullingMask = 1 << LegendLayer;
+            legendCam.targetTexture = legendRT;
+            legendCam.enabled = false; // 글자가 바뀔 때만 찍음
+        }
+
+        void RenderLegend(string text)
+        {
+            legendText.text = text;
+            Canvas.ForceUpdateCanvases();
+            legendCam.Render();
+        }
+
+        // ───────────────────────── 만들기 도우미 ─────────────────────────
+
+        static Material MakeMat(Shader s, Color c, float metallic, float smooth)
+        {
+            var m = new Material(s);
+            m.SetColor("_Color", c);
+            m.SetFloat("_Metallic", metallic);
+            m.SetFloat("_Glossiness", smooth);
+            return m;
+        }
+
+        Transform NewPart(string name, Mesh mesh, Material mat, Transform parent)
+        {
+            var go = new GameObject(name) { layer = Layer };
+            go.transform.SetParent(parent, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = mat;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            r.receiveShadows = true;
+            return go.transform;
+        }
+
+        Light AddLight(Vector3 euler, Color color, float intensity)
+        {
+            var go = new GameObject("Keycap3D_Light") { layer = Layer };
+            go.transform.SetParent(rig, false);
+            go.transform.rotation = Quaternion.Euler(euler);
+            var l = go.AddComponent<Light>();
+            l.type = LightType.Directional;
+            l.color = color;
+            l.intensity = intensity;
+            l.cullingMask = 1 << Layer;
+            l.shadows = LightShadows.None;
+            return l;
+        }
+
+        static Mesh MakeQuad(float size)
+        {
+            float h = size / 2;
+            var m = new Mesh { name = "Quad" };
+            m.vertices = new[] { new Vector3(-h, 0, -h), new Vector3(-h, 0, h), new Vector3(h, 0, h), new Vector3(h, 0, -h) };
+            m.uv = new[] { new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0) };
+            m.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+            m.RecalculateNormals();
+            m.RecalculateBounds();
+            return m;
+        }
+
+        /// <summary>
+        /// 키캡/하우징 모양 메시.
+        /// 아래(bw×bd) → 위(tw×td)로 좁아지고, 위 모서리는 둥근 필렛,
+        /// withDish면 윗면이 원통형으로 오목하고 윗면에 글자용 UV가 들어갑니다.
+        /// </summary>
+        static Mesh MakeCapMesh(float bw, float bd, float br, float tw, float td, float tr,
+            float height, float dish, float topZ, float fillet, bool withDish)
+        {
+            const int seg = 8;
+            var verts = new List<Vector3>();
+            var uvs = new List<Vector2>();
+            var tris = new List<int>();
+            float halfTop = tw / 2;
+
+            float DishAt(float x) => withDish ? dish * (1 - Mathf.Clamp01((x / halfTop) * (x / halfTop))) : 0f;
+
+            // 옆면 링: 아래 → 약간 볼록한 허리 → 필렛(5단) → 윗면 테두리
+            var rings = new List<Vector3[]>();
+            rings.Add(Outline(bw, bd, br, 0f, 0f, seg));
+            float waistY = (height - fillet) * 0.55f;
+            float waistK = waistY / height;
+            rings.Add(Outline(Mathf.Lerp(bw, tw, waistK) + 0.012f, Mathf.Lerp(bd, td, waistK) + 0.012f, Mathf.Lerp(br, tr, waistK), waistY, topZ * waistK, seg));
+            const int F = 4;
+            for (int j = 0; j <= F; j++)
+            {
+                float th = j / (float)F * Mathf.PI * 0.5f;
+                float off = fillet * Mathf.Cos(th);
+                float y = height - fillet + fillet * Mathf.Sin(th);
+                var ring = Outline(tw + off * 2f, td + off * 2f, tr + off * 0.8f, y, topZ, seg);
+                float t = Mathf.Sin(th); // 필렛 위쪽일수록 오목한 윗면을 따라감
+                for (int i = 0; i < ring.Length; i++) ring[i].y -= DishAt(ring[i].x) * t;
+                rings.Add(ring);
+            }
+            int n = rings[0].Length;
+            foreach (var r in rings) { verts.AddRange(r); for (int i = 0; i < n; i++) uvs.Add(Vector2.zero); }
+            for (int k = 0; k < rings.Count - 1; k++)
+            {
+                int a0 = k * n, b0 = (k + 1) * n;
+                for (int i = 0; i < n; i++)
+                {
+                    int i1 = (i + 1) % n;
+                    tris.Add(a0 + i); tris.Add(b0 + i); tris.Add(a0 + i1);
+                    tris.Add(a0 + i1); tris.Add(b0 + i); tris.Add(b0 + i1);
+                }
+            }
+
+            // 윗면 (가운데로 갈수록 오목)
+            const int K = 8;
+            var rim = rings[rings.Count - 1];
+            var center = new Vector3(0, height, topZ);
+            int start = verts.Count;
+            for (int k = 0; k <= K; k++)
+            {
+                float s = (float)k / K;
+                for (int i = 0; i < n; i++)
+                {
+                    var p = center + (rim[i] - center) * s;
+                    p.y = height - DishAt(p.x);
+                    verts.Add(p);
+                    uvs.Add(withDish ? new Vector2(p.x / tw + 0.5f, (p.z - topZ) / td + 0.5f) : Vector2.zero);
+                }
+            }
+            for (int k = 1; k <= K; k++)
+            {
+                int c0 = start + (k - 1) * n, o0 = start + k * n;
+                for (int i = 0; i < n; i++)
+                {
+                    int i1 = (i + 1) % n;
+                    tris.Add(o0 + i); tris.Add(c0 + i); tris.Add(o0 + i1);
+                    tris.Add(o0 + i1); tris.Add(c0 + i); tris.Add(c0 + i1);
+                }
+            }
+
+            var mesh = new Mesh { name = "KeycapMesh" };
+            mesh.SetVertices(verts);
+            mesh.SetUVs(0, uvs);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        static Vector3[] Outline(float w, float d, float r, float y, float z, int seg)
+        {
+            r = Mathf.Min(r, w / 2 - 0.001f, d / 2 - 0.001f);
+            float hw = w / 2 - r, hd = d / 2 - r;
+            var centers = new[] { new Vector2(hw, hd), new Vector2(-hw, hd), new Vector2(-hw, -hd), new Vector2(hw, -hd) };
+            var pts = new Vector3[4 * (seg + 1)];
+            int idx = 0;
+            for (int c = 0; c < 4; c++)
+            for (int i = 0; i <= seg; i++)
+            {
+                float a = (c * 90f + 90f * i / seg) * Mathf.Deg2Rad;
+                pts[idx++] = new Vector3(centers[c].x + r * Mathf.Cos(a), y, centers[c].y + r * Mathf.Sin(a) + z);
+            }
+            return pts;
+        }
+
+        static Texture2D MakeBlobTexture()
+        {
+            const int s = 128;
+            var tex = new Texture2D(s, s, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[s * s];
+            for (int y = 0; y < s; y++)
+            for (int x = 0; x < s; x++)
+            {
+                // 둥근 사각형 모양으로 퍼지는 그림자
+                float u = Mathf.Abs((x + 0.5f) / s * 2 - 1), v = Mathf.Abs((y + 0.5f) / s * 2 - 1);
+                float d = Mathf.Pow(Mathf.Pow(u, 4) + Mathf.Pow(v, 4), 0.25f);
+                float a = Mathf.Clamp01(1 - Mathf.SmoothStep(0.35f, 1f, d));
+                px[y * s + x] = new Color32(0, 0, 0, (byte)(a * a * 255));
+            }
+            tex.SetPixels32(px);
+            tex.Apply();
+            return tex;
+        }
+
+        static Texture2D MakeVignette()
+        {
+            const int s = 128;
+            var tex = new Texture2D(s, s, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[s * s];
+            for (int y = 0; y < s; y++)
+            for (int x = 0; x < s; x++)
+            {
+                float u = (x + 0.5f) / s * 2 - 1, v = (y + 0.5f) / s * 2 - 1;
+                float d = Mathf.Sqrt(u * u + v * v) / 1.414f;
+                float a = Mathf.SmoothStep(0.45f, 1f, d) * 0.28f;
+                px[y * s + x] = new Color32(40, 36, 32, (byte)(a * 255));
+            }
+            tex.SetPixels32(px);
+            tex.Apply();
+            return tex;
+        }
+
+        /// <summary>금속·유리 반사용 스튜디오 환경 (위쪽 큰 소프트박스, 아래는 바닥색).</summary>
+        static Cubemap MakeEnvironment()
+        {
+            const int s = 64;
+            var cube = new Cubemap(s, TextureFormat.RGBA32, false);
+            var ground = new Color(0.62f, 0.6f, 0.57f);
+            var wall = new Color(0.5f, 0.5f, 0.53f);
+            var faces = new[]
+            {
+                CubemapFace.PositiveX, CubemapFace.NegativeX, CubemapFace.PositiveY,
+                CubemapFace.NegativeY, CubemapFace.PositiveZ, CubemapFace.NegativeZ,
+            };
+            foreach (var f in faces)
+            {
+                for (int y = 0; y < s; y++)
+                for (int x = 0; x < s; x++)
+                {
+                    float u = (x + 0.5f) / s * 2 - 1, v = (y + 0.5f) / s * 2 - 1;
+                    Vector3 dir;
+                    switch (f)
+                    {
+                        case CubemapFace.PositiveX: dir = new Vector3(1, -v, -u); break;
+                        case CubemapFace.NegativeX: dir = new Vector3(-1, -v, u); break;
+                        case CubemapFace.PositiveY: dir = new Vector3(u, 1, v); break;
+                        case CubemapFace.NegativeY: dir = new Vector3(u, -1, -v); break;
+                        case CubemapFace.PositiveZ: dir = new Vector3(u, -v, 1); break;
+                        default: dir = new Vector3(-u, -v, -1); break;
+                    }
+                    dir.Normalize();
+                    var c = dir.y < 0 ? Color.Lerp(wall, ground, -dir.y) : wall;
+                    // 위쪽 큰 소프트박스 + 왼쪽 세로 스트립 조명
+                    if (dir.y > 0.55f) c = Color.Lerp(c, Color.white, Mathf.SmoothStep(0.55f, 0.8f, dir.y));
+                    if (dir.x < -0.75f && Mathf.Abs(dir.y) < 0.4f) c = Color.Lerp(c, Color.white, 0.8f);
+                    if (dir.x > 0.8f && dir.y > -0.1f && dir.y < 0.3f) c = Color.Lerp(c, new Color(0.9f, 0.93f, 1f), 0.5f);
+                    cube.SetPixel(f, x, y, c);
+                }
+            }
+            cube.Apply();
+            return cube;
+        }
+    }
+}

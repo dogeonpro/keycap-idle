@@ -1,0 +1,63 @@
+# main 브랜치에 올릴 때마다(또는 Actions 탭에서 직접 실행) 안드로이드 APK를 자동으로 만듭니다.
+# 결과 APK는 실행 기록 페이지 아래 "Artifacts"에서 내려받을 수 있어요.
+# 필요한 Secrets (Settings → Secrets and variables → Actions):
+#   UNITY_LICENSE  : C:\ProgramData\Unity\Unity_lic.ulf 파일 내용 전체
+#   UNITY_EMAIL    : Unity 계정 이메일
+#   UNITY_PASSWORD : Unity 계정 비밀번호
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: 디스크 공간 확보 (Unity 안드로이드 이미지가 큼)
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: false
+          swap-storage: false
+
+      - name: 코드 받기
+        uses: actions/checkout@v4
+
+      - name: Library 캐시 (두 번째 빌드부터 빨라짐)
+        uses: actions/cache@v4
+        with:
+          path: Library
+          key: Library-Android-${{ hashFiles('Assets/**', 'Packages/**', 'ProjectSettings/**') }}
+          restore-keys: |
+            Library-Android-
+
+      - name: Unity 빌드
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          targetPlatform: Android
+          androidExportType: androidPackage
+          buildName: KeycapIdle
+          buildMethod: CIBuild.BuildAndroid
+
+      - name: APK 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeycapIdle-apk-${{ github.run_number }}
+          path: build/Android
+          retention-days: 14
