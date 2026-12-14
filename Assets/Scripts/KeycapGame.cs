@@ -725,7 +725,6 @@ namespace KeycapIdle
 
             BuildTopBar(root);
             BuildKeycap(root);
-            BuildGoal(root);
             BuildInfo(root);
             BuildBottom(root);
 
@@ -1036,7 +1035,6 @@ namespace KeycapIdle
         {
             if (pointsText == null) return;
             int lv = data.level;
-            RefreshGoal();
             UpdatePointsText(0f);
 
             string sub = $"최고 기록 +{data.bestLevel}";
@@ -1350,66 +1348,9 @@ namespace KeycapIdle
             UI.BestFit(stats, 18);
         }
 
-        // ───────────────────────── 다음 목표 (메인 화면 위쪽) ─────────────────────────
-        // 아직 없는 오라 중 가장 가까운 것의 조건을 보여줘요. 누르면 그 오라를 오라 창에서 보여줘요.
-
-        UIButton goalBtn;
-        RectTransform goalFill;
-        int goalAura = -1;
-
-        void BuildGoal(RectTransform root)
-        {
-            goalBtn = UI.Btn(root, "", Palette.Plate, 28, () =>
-            {
-                if (goalAura >= 0) auraSel = goalAura;
-                OpenAuras();
-            });
-            UI.Place(goalBtn.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -236), new Vector2(980, 58));
-            goalFill = UI.Img(goalBtn.Image.transform, KeycapTier.Hex("#4A3F8A"), true, 1f).rectTransform;
-            goalFill.SetAsFirstSibling();
-            goalFill.GetComponent<Image>().raycastTarget = false;
-            goalBtn.Label.transform.SetAsLastSibling();
-            goalBtn.Label.rectTransform.offsetMin = new Vector2(16, 2);
-            goalBtn.Label.rectTransform.offsetMax = new Vector2(-16, -2);
-            UI.BestFit(goalBtn.Label, 16);
-        }
-
-        void RefreshGoal()
-        {
-            if (goalBtn.Image == null) return;
-            goalAura = -1;
-            double bestRatio = -1, gNow = 0, gGoal = 1;
-            for (int i = 0; i < Auras.Count; i++)
-            {
-                if (data.auraLevel[i] > 0) continue;
-                var (now, goal) = Auras.Progress(i, data);
-                double r = goal > 0 ? Math.Min(1.0, now / goal) : 0;
-                if (r > bestRatio) { bestRatio = r; goalAura = i; gNow = now; gGoal = goal; }
-            }
-            string text;
-            float fill;
-            if (goalAura >= 0)
-            {
-                text = $"<color=#FFE066>다음 목표</color>  {Auras.Conditions[goalAura]}  <color=#B8BEE8>{NumberFormat.Fmt(Math.Min(gNow, gGoal))} / {NumberFormat.Fmt(gGoal)}  → {Auras.Names[goalAura]}</color>";
-                fill = (float)bestRatio;
-            }
-            else if (data.bestLevel < KeycapData.MaxLevel)
-            {
-                text = $"<color=#FFE066>다음 목표</color>  +{data.bestLevel + 1} 달성하기  <color=#B8BEE8>(최고 기록 +{data.bestLevel})</color>";
-                fill = data.bestLevel / (float)KeycapData.MaxLevel;
-            }
-            else
-            {
-                text = "<color=#FFE066>모든 목표 달성!</color>  오라를 Lv.10까지 키워 보세요";
-                fill = 1f;
-            }
-            goalBtn.Label.text = text;
-            UI.Anchors(goalFill, 0, 0, Mathf.Clamp01(fill), 1);
-            goalFill.offsetMin = goalFill.offsetMax = Vector2.zero;
-        }
 
         // ───────────────────────── 7일 출석 선물 ─────────────────────────
-        // 하루 1번, 광고 없이 받아요. 빠진 날이 있어도 끊기지 않고 다음 날 선물로 이어져요.
+        // 하루 1번, 광고 없이 받아요 (받은 뒤 광고 보면 한 번 더). 빠진 날이 있어도 끊기지 않고 이어져요.
 
         UIButton attendBtn;
         bool attendAutoShown;
@@ -1467,9 +1408,12 @@ namespace KeycapIdle
                 }
             }
 
+            bool adUsed = data.attendAdDay == Today;
             var btn = ready
                 ? UI.Btn(win, "선물 받기!", Palette.Green, 52, ClaimAttendance)
-                : UI.Btn(win, "내일 또 만나요!", Palette.Disabled, 44, () => Toast("오늘 선물은 받았어요! 내일 또 와요"));
+                : !adUsed
+                    ? UI.Btn(win, "광고 보고 한 번 더 받기!", Palette.Orange, 44, ClaimAttendanceAgain)
+                    : UI.Btn(win, "내일 또 만나요!", Palette.Disabled, 44, () => Toast("오늘 선물은 다 받았어요! 내일 또 와요"));
             UI.Place(btn.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 175), new Vector2(560, 130));
         }
 
@@ -1477,11 +1421,40 @@ namespace KeycapIdle
         {
             if (!AttendReady) return;
             int day = data.attendCount % KeycapData.AttendDays;
+            string msg = GiveAttendReward(day);
+            data.attendDay = Today;
+            data.attendCount++;
+            Toast(day == 6 ? $"7일 큰 선물!\n{msg}\n<size=28>내일부터 다시 1일째예요</size>" : $"{day + 1}일째 출석 선물!\n{msg}", 3f);
+            Save();
+            RefreshHud();
+            OpenAttendance();
+        }
+
+        /// <summary>오늘 받은 출석 선물을 광고 보고 한 번 더 (하루 1번).</summary>
+        void ClaimAttendanceAgain()
+        {
+            if (AttendReady || data.attendAdDay == Today) return;
+            AdService.ShowRewarded(this, panelLayer, () =>
+            {
+                if (data.attendAdDay == Today) return;
+                int day = (data.attendCount - 1) % KeycapData.AttendDays;
+                string msg = GiveAttendReward(day);
+                data.attendAdDay = Today;
+                Toast($"출석 선물 한 번 더!\n{msg}", 3f);
+                Save();
+                RefreshHud();
+                OpenAttendance();
+            });
+        }
+
+        /// <summary>그날 선물을 주고 받은 내용을 글로 돌려줘요. 이미 가진 도구는 그 값만큼 TP로.</summary>
+        string GiveAttendReward(int day)
+        {
             double tp = KeycapData.AttendTP(day, data);
             string got = "";
             if (day == 1 || day == 5)
             {
-                if (data.lube) tp += KeycapData.LubeCost(data.level); // 이미 발라 뒀으면 그만큼 TP로
+                if (data.lube) tp += KeycapData.LubeCost(data.level);
                 else { data.lube = true; got = "윤활유"; }
             }
             if (day == 3) { data.gauge = Mathf.Min(100f, data.gauge + KeycapData.HammerGauge); got = "장인 게이지 +50%"; }
@@ -1491,21 +1464,15 @@ namespace KeycapIdle
                 else { data.shield = true; got = "보호 테이프"; }
             }
             data.points += tp;
-            data.attendDay = Today;
-            data.attendCount++;
             Play(discoverClip);
             string msg = tp > 0 ? $"+{NumberFormat.Fmt(tp)} TP" : "";
             if (got != "") msg += (msg != "" ? " + " : "") + got;
-            Toast($"{day + 1}일째 출석 선물!\n{msg}", 3f);
-            if (day == 6) Toast($"7일 큰 선물!\n{msg}\n<size=28>내일부터 다시 1일째예요</size>", 3.5f);
-            Save();
-            RefreshHud();
-            OpenAttendance();
+            return msg;
         }
 
         // ───────────────────────── 처음 하는 친구 안내 ─────────────────────────
         // 화살표 + 말풍선으로 하나씩 알려줘요 (화면을 막지 않음, 누르기는 그대로 돼요).
-        //  0 키캡 누르기 → 1 강화하기 → 2 다음 목표 → 3 자동 타건기 → 4 판매하기 → 5 오라 → 99 끝
+        //  0 키캡 누르기 → 1 강화하기 → 3 자동 타건기 → 4 판매하기 → 5 오라 → 99 끝
 
         RectTransform tutRoot, tutArrow, tutBubble;
         Text tutText;
@@ -1564,10 +1531,8 @@ namespace KeycapIdle
                     if (data.points >= KeycapData.EnhanceCost(data.level))
                     { target = enhanceBtn.Image.rectTransform; msg = "TP가 모였어요! <color=#FFE066>강화하기</color>를 눌러 보세요\n단계가 오를수록 키캡이 멋져져요"; }
                     break;
-                case 2:
-                    target = goalBtn.Image.rectTransform; infoOnly = true;
-                    msg = "위의 <color=#FFE066>다음 목표</color>를 깨면 <color=#FFE066>오라</color>를 받아요!\n오라는 가지고만 있어도 도움이 돼요";
-                    break;
+                case 2: // (예전 "다음 목표" 안내 — 지금은 없음)
+                    SetTutorialStep(3); return;
                 case 3:
                     if (data.autoLevel >= 1) { SetTutorialStep(4); return; }
                     if (data.points >= KeycapData.AutoCost(0))

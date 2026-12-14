@@ -262,6 +262,7 @@ namespace KeycapIdle
         // 출석 선물 / 처음 안내
         public int attendDay;        // 마지막으로 출석 선물을 받은 날 (0001-01-01부터 며칠째, 0 = 아직)
         public int attendCount;      // 지금까지 받은 출석 선물 수 (7일마다 한 바퀴)
+        public int attendAdDay;      // 광고 보고 출석 선물을 한 번 더 받은 날
         public int tutorialStep;     // 처음 안내 단계 (99 = 끝)
         public int switchType;
         public bool[] ownedSwitch;
