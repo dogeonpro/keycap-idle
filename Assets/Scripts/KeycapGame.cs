@@ -33,6 +33,9 @@ namespace KeycapIdle
         SaveData data;
         bool isNewGame, enhancing;
         float boostLeft, saveTimer, hudTimer, toastTimer;
+        double shownPoints = -1; // 화면에 보이는 TP (진짜 값을 향해 촤라락 올라가요)
+        long shownWhole = -1;
+        float pointsPop;         // 누를 때 TP 숫자가 살짝 커졌다 돌아옴
 
         AudioSource sfx;
         AudioClip[][] switchClips; // [축 종류][여러 키 녹음]
@@ -115,6 +118,7 @@ namespace KeycapIdle
 
             hudTimer += dt;
             if (hudTimer >= 0.1f) { hudTimer = 0; RefreshHud(); }
+            UpdatePointsText(dt);
 
             if (toastTimer > 0)
             {
@@ -225,6 +229,7 @@ namespace KeycapIdle
             if (cap3d != null) cap3d.Press();
             Punch(0.04f);
             FloatText(keycapHolder.position, "+" + NumberFormat.Fmt(gain), Color.white, 56);
+            pointsPop = 1f;
             RefreshHud();
         }
 
@@ -715,6 +720,7 @@ namespace KeycapIdle
 
             pointsText = UI.Label(bar, "0 TP", 88, Color.white);
             UI.Place(pointsText.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -30), new Vector2(1040, 115));
+            UI.BestFit(pointsText, 54);
             UI.AddOutline(pointsText);
 
             subText = UI.Label(bar, "", 36, Palette.SubText);
@@ -957,11 +963,36 @@ namespace KeycapIdle
             nameText.text = KeycapData.FullName(data.level);
         }
 
+
+        /// <summary>
+        /// 위쪽 큰 TP 숫자. 끝자리까지 다 보여주고, 늘어날 땐 숫자가 촤라락 올라가요.
+        /// 쓸 때(줄어들 때)는 바로 바뀌어요.
+        /// </summary>
+        void UpdatePointsText(float dt)
+        {
+            if (pointsText == null) return;
+            double target = data.points;
+            if (shownPoints < 0 || target < shownPoints) shownPoints = target;
+            else
+            {
+                double gap = target - shownPoints;
+                shownPoints = gap < 1 ? target : shownPoints + gap * Math.Min(1.0, dt * 9.0);
+            }
+            long whole = (long)Math.Floor(shownPoints);
+            if (whole != shownWhole)
+            {
+                shownWhole = whole;
+                pointsText.text = NumberFormat.Full(shownPoints) + " TP";
+            }
+            pointsPop = Mathf.Max(0f, pointsPop - dt * 6f);
+            pointsText.rectTransform.localScale = Vector3.one * (1f + 0.07f * pointsPop);
+        }
+
         void RefreshHud()
         {
             if (pointsText == null) return;
             int lv = data.level;
-            pointsText.text = NumberFormat.Fmt(data.points) + " TP";
+            UpdatePointsText(0f);
 
             string sub = $"최고 기록 +{data.bestLevel}";
             if (data.autoLevel > 0) sub += $"  ·  자동 +{NumberFormat.Rate(AutoRate())}/초";
@@ -1242,7 +1273,7 @@ namespace KeycapIdle
 
         void OpenCollection()
         {
-            var win = OpenPanel("키캡 도감", 1180);
+            var win = OpenPanel("키캡 도감", 1260);
             int bestTier = KeycapData.TierIndex(data.bestLevel);
             var count = UI.Label(win, $"모은 키캡 {bestTier + 1} / {KeycapData.Tiers.Length}  ·  최고 기록 +{data.bestLevel}", 36, Palette.Yellow);
             UI.Place(count.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -125), new Vector2(860, 55));

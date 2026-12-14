@@ -36,7 +36,7 @@ namespace KeycapIdle
     /// </summary>
     public static class KeycapData
     {
-        public const int MaxLevel = 20;
+        public const int MaxLevel = 30;
 
         public static readonly KeycapTier[] Tiers =
         {
@@ -51,6 +51,10 @@ namespace KeycapIdle
             new KeycapTier("황동",         "#E2B65A", "#A57C2A", "#3D2A05"),
             new KeycapTier("크리스탈",     "#9FF3F0", "#4FB7C2", "#0D3B40"),
             new KeycapTier("오로라",       "#7CF0A6", "#3FA6C8", "#0D2B30"),
+            new KeycapTier("네온",         "#3DF5FF", "#1A8FD0", "#06213A"),
+            new KeycapTier("홀로그램",     "#E6D8FF", "#9FA8E8", "#2A1F5C"),
+            new KeycapTier("은하수",       "#3A2C8A", "#1C1450", "#FFE9A8"),
+            new KeycapTier("흑요석",       "#2E2838", "#120F18", "#D8B8FF"),
             new KeycapTier("전설의 아티산", "#FFD54A", "#E0742A", "#5A2500"),
         };
 
@@ -74,23 +78,28 @@ namespace KeycapIdle
             new Look(0.9f, 0.75f, 1f,    0.03f), // 황동
             new Look(0.1f, 0.97f, 0.72f, 0.2f),  // 크리스탈
             new Look(0f,   0.85f, 0.85f, 0.35f), // 오로라 (색이 변함)
+            new Look(0f,   0.85f, 1f,    0.45f), // 네온 (강하게 빛남)
+            new Look(0.3f, 0.95f, 0.75f, 0.3f),  // 홀로그램 (색이 반짝반짝 바뀜)
+            new Look(0.2f, 0.9f,  1f,    0.25f), // 은하수
+            new Look(0.3f, 0.97f, 1f,    0.12f), // 흑요석 (검고 매끈)
             new Look(0.8f, 0.85f, 1f,    0.3f),  // 전설의 아티산
         };
 
         public static Look LookOf(int level) => Looks[TierIndex(level)];
 
-        // 강화 단계(+0 ~ +20) → 외형 단계(Tiers 인덱스)
-        static readonly int[] TierOfLevel = { 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 9, 10, 11, 11 };
+        // 강화 단계(+0 ~ +30) → 외형 단계(Tiers 인덱스). 전설의 아티산은 +30 하나뿐
+        static readonly int[] TierOfLevel = { 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 9, 10, 10, 11, 11, 12, 12, 13, 13, 13, 14, 14, 14, 15 };
 
         // +N → +N+1 기본 성공 확률(%)
-        static readonly int[] SuccessRate = { 100, 100, 95, 95, 90, 85, 80, 75, 70, 65, 60, 55, 50, 45, 40, 40, 36, 32, 28, 25 };
+        static readonly int[] SuccessRate = { 100, 100, 95, 95, 90, 85, 80, 75, 70, 65, 60, 55, 50, 45, 40, 40, 36, 32, 28, 25, 30, 28, 26, 24, 22, 22, 21, 20, 19, 18 };
 
         /// <summary>
         /// 실패했을 때: 단계는 그대로. +15부터는 낮은 확률로 부서짐.
         /// (실패하면 한 단계 내려가는 규칙도 시험해 봤지만, 계속 미끄러져서 +20까지 수백 번이 걸려 뺐어요)
         /// </summary>
         public const int BreakFromLevel = 15;
-        static readonly int[] BreakOnFailRate = { 15, 18, 22, 26, 30 }; // +15~+19, 실패했을 때 중에서(%)
+        // +15~+19는 실패하면 잘 부서지고, +20부터는 덜 부서지는 대신 성공이 어려워요 (실패했을 때 중에서 %)
+        static readonly int[] BreakOnFailRate = { 15, 18, 22, 26, 30, 12, 12, 14, 14, 16, 16, 16, 17, 17, 18 };
 
         public static int TierIndex(int level) => TierOfLevel[Mathf.Clamp(level, 0, MaxLevel)];
         public static KeycapTier Tier(int level) => Tiers[TierIndex(level)];
@@ -126,8 +135,13 @@ namespace KeycapIdle
         public static float BreakChanceTotal(int level, float gauge = 0, bool lube = false) =>
             (1 - EffectiveChance(level, gauge, lube)) * BreakChanceOnFail(level);
 
-        public static double EnhanceCost(int level) => Math.Ceiling(10 * Math.Pow(1.6, level));
-        public static double SellPrice(int level) => level <= 0 ? 5 : Math.Ceiling(20 * Math.Pow(1.75, level));
+        // 강화 비용·판매가: +20까지는 빠르게 오르고, +20부터는 조금 천천히 올라요 (너무 커지지 않게)
+        public static double EnhanceCost(int level) => level <= 20
+            ? Math.Ceiling(10 * Math.Pow(1.6, level))
+            : Math.Ceiling(10 * Math.Pow(1.6, 20) * Math.Pow(1.4, level - 20));
+        public static double SellPrice(int level) => level <= 0 ? 5 : level <= 20
+            ? Math.Ceiling(20 * Math.Pow(1.75, level))
+            : Math.Ceiling(20 * Math.Pow(1.75, 20) * Math.Pow(1.5, level - 20));
         public static double TapValue(int level) => Math.Floor(1 + level + 0.5 * level * level);
 
         // 자동 타건기: 1초마다 자동으로 n번 눌러 줌 (방치 요소)
@@ -269,6 +283,19 @@ namespace KeycapIdle
         }
 
         public static string Rate(double v) => v < 100 ? v.ToString("0.#", Inv) : Fmt(v);
+
+        /// <summary>
+        /// 화면 위 큰 TP 숫자용: 1조 전까지는 1,234,567처럼 끝자리까지 다 보여줘요 (TP가 오르는 게 눈에 보이게).
+        /// 그보다 크면 1.2345조처럼 소수 넷째 자리까지.
+        /// </summary>
+        public static string Full(double v)
+        {
+            if (v < 1e12) return Math.Floor(v).ToString("N0", Inv);
+            double unit = 1e12;
+            int i = 2;
+            while (i < Units.Length - 1 && v >= unit * 10000) { unit *= 10000; i++; }
+            return (v / unit).ToString("0.####", Inv) + Units[i];
+        }
 
         public static string Percent(float p) => (p * 100f).ToString(p * 100f < 10 && p > 0 ? "0.#" : "0", Inv) + "%";
     }

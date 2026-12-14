@@ -13,6 +13,7 @@ namespace KeycapIdle
     ///  +14 키캡 주위를 도는 플라즈마 구슬 (꼬리가 남음)
     ///  +17 키캡을 감싸는 불꽃 오라
     ///  +20 색이 계속 바뀌는 최고 단계, 모든 효과 최대
+    ///  (위 숫자는 "효과 단계"예요. 강화 +12까지는 같고, 그 위는 FxLevel로 늘려서 +30이 효과 단계 20)
     ///
     /// 강화 성공(Spin) 때는 바닥에 충격파가 퍼지고 후광이 번쩍해요.
     /// </summary>
@@ -105,8 +106,15 @@ namespace KeycapIdle
 
         // ───────────────────────── 단계 설정 ─────────────────────────
 
-        public void SetLevel(int lv)
+        /// <summary>
+        /// 강화 단계(+0~+30)를 효과 단계(0~20)로 바꿔요. +12까지는 그대로,
+        /// 그 위는 천천히 올라가서 +30에서 모든 효과가 최대가 돼요.
+        /// </summary>
+        public static int FxLevel(int lv) => lv <= 12 ? lv : 12 + (lv - 12) * 8 / (KeycapData.MaxLevel - 12);
+
+        public void SetLevel(int realLevel)
         {
+            int lv = FxLevel(realLevel);
             if (lv == level) return;
             level = lv;
             strength = lv < 3 ? 0f : Mathf.Clamp01((lv - 2) / 18f);

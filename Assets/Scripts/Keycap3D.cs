@@ -25,7 +25,7 @@ namespace KeycapIdle
 
         static readonly Color Studio = KeycapTier.Hex("#0E0F15");    // 어두운 쇼케이스 배경색
         static readonly Color FloorColor = KeycapTier.Hex("#2A2B33"); // 조명이 떨어지는 바닥
-        static readonly float[] GrainByTier = { 0.5f, 0.15f, 1f, 0.3f, 0f, 0f, 0.8f, 0.35f, 0.2f, 0f, 0f, 0.1f };
+        static readonly float[] GrainByTier = { 0.5f, 0.15f, 1f, 0.3f, 0f, 0f, 0.8f, 0.35f, 0.2f, 0f, 0f, 0.05f, 0f, 0.1f, 0.05f, 0.1f };
 
         /// <summary>UI에 붙는 카드(둥근 사각형).</summary>
         public RectTransform Card { get; private set; }
@@ -43,7 +43,7 @@ namespace KeycapIdle
 
         /// <summary>
         /// 키캡 단계별 재질 사진: 어떤 사진(0 플라스틱, 1 나무, 2 금속), 크기, 무늬 색 양, 요철 세기, 거칠기 차이.
-        /// 젤리·레진·크리스탈·오로라(반투명)는 사진 없이 유리 재질.
+        /// 젤리·레진·크리스탈·오로라·홀로그램(반투명)은 사진 없이 유리 재질.
         /// </summary>
         static readonly float[,] SurfaceByTier =
         {
@@ -59,6 +59,10 @@ namespace KeycapIdle
             { 2, 1.6f, 0.12f, 0.3f, 0.5f },  // 황동
             { -1, 0, 0, 0, 0 },              // 크리스탈
             { -1, 0, 0, 0, 0 },              // 오로라
+            { 0, 3.0f, 0.15f, 0.15f, 0.25f }, // 네온 (매끈)
+            { -1, 0, 0, 0, 0 },              // 홀로그램
+            { 2, 1.6f, 0.2f, 0.2f, 0.3f },   // 은하수 (반짝이는 금속 가루)
+            { 0, 3.0f, 0.1f, 0.1f, 0.15f },  // 흑요석 (아주 매끈)
             { 2, 1.8f, 0.15f, 0.25f, 0.3f }, // 전설의 아티산 (광택 금)
         };
 
@@ -296,6 +300,12 @@ namespace KeycapIdle
             if (tierIndex == 10) // 오로라: 색이 천천히 변함
             {
                 var hsv = Color.HSVToRGB(Mathf.Repeat(Time.time * 0.08f, 1f), 0.45f, 1f);
+                col = new Color(hsv.r, hsv.g, hsv.b, baseColor.a);
+                m.SetColor("_Color", col);
+            }
+            else if (tierIndex == 12) // 홀로그램: 보는 방향 따라 빛이 바뀌는 느낌으로 옅은 무지개가 빠르게 흐름
+            {
+                var hsv = Color.HSVToRGB(Mathf.Repeat(Time.time * 0.25f, 1f), 0.25f, 1f);
                 col = new Color(hsv.r, hsv.g, hsv.b, baseColor.a);
                 m.SetColor("_Color", col);
             }
