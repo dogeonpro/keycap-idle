@@ -44,7 +44,7 @@ namespace KeycapIdle
         RectTransform capVisual; // 화면에 보이는 키캡 (흔들기/튕기기 대상)
         Image glow;
         Text pointsText, subText, nameText, hintText, successText, breakText, sellText;
-        UIButton enhanceBtn, sellBtn, shieldBtn, lubeBtn, boostBtn;
+        UIButton enhanceBtn, sellBtn, shieldBtn, lubeBtn;
         GameObject gaugeRoot;
         RectTransform gaugeFill;
         Text gaugeText;
@@ -187,7 +187,6 @@ namespace KeycapIdle
             double elapsed = (now - last) / (double)TimeSpan.TicksPerSecond;
             if (elapsed < 60) return;
             double earned = AutoRate(false) * Math.Min(elapsed, OfflineCapSeconds);
-            if (earned < 1) return;
             ShowOfflinePopup(earned);
         }
 
@@ -448,18 +447,6 @@ namespace KeycapIdle
             OpenStore();
         }
 
-
-        void OnBoost()
-        {
-            if (boostLeft > 0) { Toast($"부스트 진행 중! 남은 시간 {Mathf.CeilToInt(boostLeft)}초"); return; }
-            AdService.ShowRewarded(this, panelLayer, () =>
-            {
-                boostLeft = BoostSeconds;
-                Play(discoverClip);
-                Toast("60초 동안 TP 2배!");
-                RefreshHud();
-            });
-        }
 
         // ───────────────────────── 소리 ─────────────────────────
 
@@ -722,15 +709,14 @@ namespace KeycapIdle
             sellBtn.Label.resizeTextForBestFit = false;
             sellBtn.Label.verticalOverflow = VerticalWrapMode.Overflow;
 
-            string[] labels = { "상점", "자동\n타건기", "스위치", "도감", "타건\n챌린지", "광고 보고\n2배!" };
-            Color[] colors = { KeycapTier.Hex("#E0A526"), Palette.Blue, Palette.Purple, Palette.Pink, Palette.Green, Palette.Orange };
-            UnityEngine.Events.UnityAction[] actions = { OpenStore, OpenShop, OpenSwitches, OpenCollection, OpenChallenge, OnBoost };
-            for (int i = 0; i < 6; i++)
+            string[] labels = { "상점", "자동\n타건기", "스위치", "도감", "타건\n챌린지" };
+            Color[] colors = { KeycapTier.Hex("#E0A526"), Palette.Blue, Palette.Purple, Palette.Pink, Palette.Green };
+            UnityEngine.Events.UnityAction[] actions = { OpenStore, OpenShop, OpenSwitches, OpenCollection, OpenChallenge };
+            for (int i = 0; i < 5; i++)
             {
-                var b = UI.Btn(root, labels[i], colors[i], 32, actions[i]);
-                UI.Place(b.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-427.5f + i * 171f, 40), new Vector2(163, 135));
+                var b = UI.Btn(root, labels[i], colors[i], 36, actions[i]);
+                UI.Place(b.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-412f + i * 206f, 40), new Vector2(194, 135));
                 if (i == 4) challengeBtn = b;
-                if (i == 5) boostBtn = b;
             }
         }
 
@@ -827,8 +813,6 @@ namespace KeycapIdle
                 : !data.challengeAdUsed ? "챌린지\n<size=30>광고 +1</size>" : "챌린지\n<size=30>내일 또!</size>";
             challengeBtn.Image.color = left > 0 ? Palette.Green : !data.challengeAdUsed ? KeycapTier.Hex("#2F9A62") : Palette.Disabled;
 
-            boostBtn.Label.text = boostLeft > 0 ? $"부스트\n{Mathf.CeilToInt(boostLeft)}초" : "광고 보고\n2배!";
-            boostBtn.Image.color = boostLeft > 0 ? Palette.Disabled : Palette.Orange;
         }
 
         void Toast(string msg, float seconds = 2f)
@@ -1187,26 +1171,49 @@ namespace KeycapIdle
             UI.Place(yes.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 50), new Vector2(400, 140));
         }
 
+        /// <summary>
+        /// 다시 접속했을 때(1분 넘게 비웠을 때) 뜨는 창.
+        /// 그냥 시작하거나, 광고를 보고 "모은 TP 3배 + 60초 동안 TP 2배"를 고를 수 있어요.
+        /// </summary>
         void ShowOfflinePopup(double earned)
         {
+            bool hasEarned = earned >= 1;
             void Claim(double amount)
             {
+                if (amount < 1) return;
                 data.points += amount;
                 Play(discoverClip);
                 Toast($"+{NumberFormat.Fmt(amount)} TP 받았어요!");
                 RefreshHud();
             }
 
-            var win = OpenPanel("다녀오셨군요!", 760, false, () => Claim(earned));
-            var msg = UI.Label(win, $"자리를 비운 동안 자동 타건기가\n<color=#FFE066>{NumberFormat.Fmt(earned)} TP</color>를 모았어요!", 46, Color.white);
-            UI.Place(msg.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -170), new Vector2(860, 220));
+            var win = OpenPanel("다녀오셨군요!", 820, false, () => Claim(earned));
+            string text = hasEarned
+                ? $"자리를 비운 동안 자동 타건기가\n<color=#FFE066>{NumberFormat.Fmt(earned)} TP</color>를 모았어요!"
+                : "다시 와 줘서 반가워요!\n오늘도 최고의 키캡을 만들어 봐요!";
+            var msg = UI.Label(win, text, 44, Color.white);
+            UI.Place(msg.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -170), new Vector2(860, 200));
 
-            var take = UI.Btn(win, "받기", Palette.Blue, 46, () => { ClosePanel(); Claim(earned); });
+            string bonus = hasEarned ? "광고를 보면 <color=#FFE066>모은 TP 3배</color> + <color=#FFE066>60초 동안 TP 2배</color>!"
+                : "광고를 보면 <color=#FFE066>60초 동안 TP 2배</color>!";
+            var hint = UI.Label(win, bonus, 32, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
+            UI.Place(hint.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -330), new Vector2(860, 60));
+            UI.BestFit(hint, 20);
+
+            var take = UI.Btn(win, hasEarned ? "그냥 받기" : "그냥 시작", Palette.Blue, 44, () => { ClosePanel(); Claim(earned); });
             UI.Place(take.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 60), new Vector2(400, 150));
 
-            var ad = UI.Btn(win, "광고 보고\n3배 받기!", Palette.Orange, 44, () =>
-                AdService.ShowRewarded(this, panelLayer, () => { ClosePanel(); Claim(earned * 3); }));
+            var ad = UI.Btn(win, hasEarned ? "광고 보고\n3배 + 2배 타임!" : "광고 보고\n60초 2배!", Palette.Orange, 40, () =>
+                AdService.ShowRewarded(this, panelLayer, () =>
+                {
+                    ClosePanel();
+                    Claim(earned * 3);
+                    boostLeft = BoostSeconds;
+                    if (!hasEarned) { Play(discoverClip); Toast("60초 동안 TP 2배!"); }
+                    RefreshHud();
+                }));
             UI.Place(ad.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 60), new Vector2(400, 150));
         }
+
     }
 }
