@@ -20,6 +20,9 @@ namespace KeycapIdle
         const float BoostSeconds = 60f;
         const int SellConfirmFromLevel = 5;
 
+        /// <summary>[테스트용] 왼쪽 위 "초기화" 버튼. 출시 전에 false로 바꾸거나 이 버튼 코드를 지우세요.</summary>
+        const bool ShowTestResetButton = true;
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
         {
@@ -595,6 +598,39 @@ namespace KeycapIdle
             soundBtn = UI.Btn(bar, "", Palette.Plate, 28, ToggleSound);
             UI.Place(soundBtn.Image.rectTransform, new Vector2(1, 1), new Vector2(-18, -18), new Vector2(124, 88));
             RefreshSoundBtn();
+
+            // [테스트용] 초기화 버튼 (왼쪽 위). 출시 전에 ShowTestResetButton = false
+            if (ShowTestResetButton)
+            {
+                var reset = UI.Btn(bar, "초기화\n<size=22>테스트</size>", KeycapTier.Hex("#8A3A4A"), 28, AskTestReset);
+                UI.Place(reset.Image.rectTransform, new Vector2(0, 1), new Vector2(18, -18), new Vector2(124, 88));
+            }
+        }
+
+        /// <summary>[테스트용] TP, 키캡, 자동 타건기, 스위치, 아이템, 게이지, 챌린지 기록을 모두 처음으로. 소리 설정만 유지.</summary>
+        void AskTestReset()
+        {
+            if (enhancing || challenge != null) return;
+            var win = OpenPanel("처음부터 다시 할까요?", 700, false);
+            var msg = UI.Label(win, "TP, 키캡, 자동 타건기, 스위치, 아이템,\n장인 게이지, 챌린지 기록이 모두 지워져요.\n<size=30><color=#B8BEE8>(테스트용 버튼이에요)</color></size>", 38, Color.white);
+            UI.Place(msg.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -200), new Vector2(860, 200));
+            var no = UI.Btn(win, "취소", Palette.Disabled, 44, ClosePanel);
+            UI.Place(no.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 60), new Vector2(400, 150));
+            var yes = UI.Btn(win, "초기화", Palette.Pink, 44, () =>
+            {
+                ClosePanel();
+                bool soundOff = data.soundOff;
+                PlayerPrefs.DeleteKey(SaveKey);
+                data = SaveData.NewGame();
+                data.soundOff = soundOff;
+                boostLeft = 0;
+                tpAdReadyAt = 0;
+                Save();
+                RefreshKeycap();
+                RefreshHud();
+                Toast("처음부터 다시 시작해요!");
+            });
+            UI.Place(yes.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 60), new Vector2(400, 150));
         }
 
         void ToggleSound()
