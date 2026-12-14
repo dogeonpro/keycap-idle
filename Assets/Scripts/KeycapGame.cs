@@ -565,17 +565,19 @@ namespace KeycapIdle
                 int p = i;
                 double reward = KeycapData.PackReward(p, data.level);
                 int cd = PackCooldown(p);
-                string again = cd >= 3600 ? (cd % 3600 == 0 ? $"{cd / 3600}시간" : $"{cd / 3600}시간 {cd % 3600 / 60}분") : cd >= 60 ? (cd % 60 == 0 ? $"{cd / 60}분" : $"{cd / 60}분 {cd % 60}초") : $"{cd}초";
+                string again = p == KeycapData.DailyPack ? "하루 1번" : cd >= 3600 ? (cd % 3600 == 0 ? $"{cd / 3600}시간" : $"{cd / 3600}시간 {cd % 3600 / 60}분") : cd >= 60 ? (cd % 60 == 0 ? $"{cd / 60}분" : $"{cd / 60}분 {cd % 60}초") : $"{cd}초";
                 var r = StoreRow(win, i, "pack" + (i + 1), KeycapData.PackNames[i],
-                    $"<color=#FFE066>{NumberFormat.Fmt(reward)} TP</color>\n(다시 받기: {again})");
+                    p == KeycapData.DailyPack ? $"<color=#FFE066>{NumberFormat.Fmt(reward)} TP</color>\n<color=#FF9A5A>하루 1번!</color> 가장 큰 선물" : $"<color=#FFE066>{NumberFormat.Fmt(reward)} TP</color>\n(다시 받기: {again})");
                 bool waiting = IsActive(data.packReady[p]);
-                var b = UI.Btn(r, waiting ? $"{Remain(data.packReady[p])} 뒤" : "광고 보고\n<size=28>받기</size>",
+                var b = UI.Btn(r, waiting ? (p == KeycapData.DailyPack ? "내일 또\n<size=28>받을 수 있어요</size>" : $"{Remain(data.packReady[p])} 뒤") : "광고 보고\n<size=28>받기</size>",
                     waiting ? Palette.Disabled : Palette.Orange, 32, () =>
                     {
                         if (IsActive(data.packReady[p])) { Toast($"{Remain(data.packReady[p])} 뒤에 또 받을 수 있어요"); return; }
                         AdService.ShowRewarded(this, panelLayer, () =>
                         {
-                            data.packReady[p] = DateTime.UtcNow.Ticks + TimeSpan.TicksPerSecond * PackCooldown(p);
+                            data.packReady[p] = p == KeycapData.DailyPack
+                                ? DateTime.Today.AddDays(1).ToUniversalTime().Ticks // 내일 0시
+                                : DateTime.UtcNow.Ticks + TimeSpan.TicksPerSecond * PackCooldown(p);
                             data.packClaims++;
                             data.points += reward;
                             Play(discoverClip);
@@ -786,7 +788,8 @@ namespace KeycapIdle
             scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.Expand; // 어떤 화면 비율에서도 전부 보이게
             var root = (RectTransform)cgo.transform;
 
-            var bg = UI.Img(root, Palette.Bg, false);
+            var bg = UI.Img(root, Color.white, false);
+            bg.sprite = GradientSprite(KeycapTier.Hex("#2C3166"), KeycapTier.Hex("#0F1126")); // 위는 밝은 남색, 아래는 어두운 밤색
             UI.Stretch(bg.rectTransform);
 
             BuildTopBar(root);
@@ -802,9 +805,23 @@ namespace KeycapIdle
             UI.Stretch(panelLayer);
         }
 
+        /// <summary>위 → 아래 색이 부드럽게 바뀌는 그림.</summary>
+        static Sprite GradientSprite(Color top, Color bottom)
+        {
+            var tex = new Texture2D(1, 128, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            for (int y = 0; y < 128; y++) tex.SetPixel(0, y, Color.Lerp(bottom, top, y / 127f));
+            tex.Apply();
+            return Sprite.Create(tex, new Rect(0, 0, 1, 128), new Vector2(0.5f, 0.5f));
+        }
+
         void BuildTopBar(RectTransform root)
         {
-            var bar = UI.Img(root, Palette.TopBar, false).rectTransform;
+            var bar = UI.Img(root, Color.white, false).rectTransform;
+            bar.GetComponent<Image>().sprite = GradientSprite(KeycapTier.Hex("#191B38"), KeycapTier.Hex("#0D0F22"));
+            var line = UI.Img(bar, KeycapTier.Hex("#FFE066"), false).rectTransform; // 아래 금색 가는 줄
+            line.anchorMin = new Vector2(0.15f, 0); line.anchorMax = new Vector2(0.85f, 0); line.pivot = new Vector2(0.5f, 0);
+            line.sizeDelta = new Vector2(0, 3); line.anchoredPosition = Vector2.zero;
+            line.GetComponent<Image>().color = new Color(1f, 0.88f, 0.4f, 0.35f);
             bar.anchorMin = new Vector2(0, 1);
             bar.anchorMax = new Vector2(1, 1);
             bar.pivot = new Vector2(0.5f, 1);
@@ -1032,19 +1049,58 @@ namespace KeycapIdle
             sellBtn.Label.resizeTextForBestFit = false;
             sellBtn.Label.verticalOverflow = VerticalWrapMode.Overflow;
 
-            string[] labels = { "상점", "자동\n타건기", "오라", "스위치", "키캡", "타건\n챌린지" };
+            // 아래 메뉴: 어두운 받침 위에 그림 + 이름. 알림은 오른쪽 위 작은 배지로.
+            var dock = UI.Img(root, KeycapTier.Hex("#121430"), true, 2.5f).rectTransform;
+            UI.Place(dock, new Vector2(0.5f, 0), new Vector2(0, -60), new Vector2(1100, 250));
+            dock.GetComponent<Image>().raycastTarget = false;
+            var rim = UI.Img(dock, KeycapTier.Hex("#3A3F75"), false).rectTransform;
+            UI.Place(rim, new Vector2(0.5f, 1), new Vector2(0, 0), new Vector2(1040, 3));
+
+            string[] labels = { "상점", "타건기", "오라", "스위치", "키캡", "챌린지" };
+            string[] icons = { "nav_shop", "nav_auto", "nav_aura", "nav_switch", "nav_keycap", "nav_challenge" };
             Color[] colors = { KeycapTier.Hex("#E0A526"), Palette.Blue, KeycapTier.Hex("#C04FD8"), Palette.Purple, Palette.Pink, Palette.Green };
             UnityEngine.Events.UnityAction[] actions = { OpenStore, OpenShop, OpenAuras, OpenSwitches, OpenKeycapTree, OpenChallenge };
+            navBadge = new Image[labels.Length];
+            navBadgeText = new Text[labels.Length];
             for (int i = 0; i < labels.Length; i++)
             {
-                var b = UI.Btn(root, labels[i], colors[i], 34, actions[i]);
-                UI.Place(b.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-430f + i * 172f, 40), new Vector2(162, 135));
-                UI.BestFit(b.Label, 22);
+                var b = UI.Btn(root, labels[i], Color.Lerp(colors[i], Palette.Plate, 0.45f), 28, actions[i]);
+                UI.Place(b.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-430f + i * 172f, 22), new Vector2(162, 158));
+                var lt = b.Label.rectTransform;
+                lt.anchorMin = new Vector2(0, 0); lt.anchorMax = new Vector2(1, 0); lt.pivot = new Vector2(0.5f, 0);
+                lt.sizeDelta = new Vector2(-12, 40); lt.anchoredPosition = new Vector2(0, 12);
+                UI.BestFit(b.Label, 20);
+                var ic = IconImage(b.Image.transform, icons[i]);
+                ic.raycastTarget = false;
+                UI.Place(ic.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -8), new Vector2(96, 96));
+                var badge = UI.Img(b.Image.transform, KeycapTier.Hex("#FF4D6A"), true, 3f);
+                badge.raycastTarget = false;
+                UI.Place(badge.rectTransform, new Vector2(1, 1), new Vector2(-4, 14), new Vector2(76, 40));
+                UI.AddOutline(badge, 2f);
+                navBadgeText[i] = UI.Label(badge.transform, "", 24, Color.white);
+                UI.Stretch(navBadgeText[i].rectTransform);
+                UI.BestFit(navBadgeText[i], 12);
+                navBadge[i] = badge;
+                badge.gameObject.SetActive(false);
                 if (i == labels.Length - 1) challengeBtn = b;
                 if (i == 2) auraBtn = b;
                 if (i == 1) autoBtn = b;
                 if (i == 4) keycapBtn = b;
             }
+        }
+
+        Image[] navBadge;
+        Text[] navBadgeText;
+
+        /// <summary>아래 메뉴 버튼 오른쪽 위 배지 (text가 null이면 숨김).</summary>
+        void SetNavBadge(int i, string text, Color? color = null)
+        {
+            if (navBadge == null) return;
+            bool on = !string.IsNullOrEmpty(text);
+            if (navBadge[i].gameObject.activeSelf != on) navBadge[i].gameObject.SetActive(on);
+            if (!on) return;
+            navBadgeText[i].text = text;
+            navBadge[i].color = color ?? KeycapTier.Hex("#FF4D6A");
         }
 
         void BuildToast(RectTransform root)
@@ -1181,11 +1237,10 @@ namespace KeycapIdle
 
             ResetChallengeDay();
             int left = ChallengeLeft;
-            challengeBtn.Label.text = left > 0 ? $"챌린지\n<size=26>오늘 {left}번</size>"
-                : !data.challengeAdUsed ? "챌린지\n<size=26>광고 +1</size>" : "챌린지\n<size=26>내일 또!</size>";
-            challengeBtn.Image.color = left > 0 ? Palette.Green : !data.challengeAdUsed ? KeycapTier.Hex("#2F9A62") : Palette.Disabled;
-            auraBtn.Label.text = auraNew ? "오라\n<size=24><color=#FFE066>NEW!</color></size>" : "오라";
-            keycapBtn.Label.text = keycapNew ? "키캡\n<size=24><color=#FFE066>NEW!</color></size>" : "키캡";
+            SetNavBadge(5, left > 0 ? $"{left}번" : !data.challengeAdUsed ? "광고" : null, left > 0 ? Palette.Green : Palette.Orange);
+            challengeBtn.Image.color = left > 0 || !data.challengeAdUsed ? Color.Lerp(Palette.Green, Palette.Plate, 0.45f) : Palette.Disabled;
+            SetNavBadge(2, auraNew ? "NEW" : null);
+            SetNavBadge(4, keycapNew ? "NEW" : null);
 
         }
 
@@ -1296,11 +1351,21 @@ namespace KeycapIdle
             dimBtn.transition = Selectable.Transition.None;
             dimBtn.onClick.AddListener(DismissPanel);
 
+            var shadow = UI.Img(root, new Color(0, 0, 0, 0.45f), true, 2f).rectTransform; // 창 그림자
+            UI.Place(shadow, new Vector2(0.5f, 0.5f), new Vector2(0, -14), new Vector2(956, height + 16));
+            shadow.GetComponent<Image>().raycastTarget = false;
+            var frame = UI.Img(root, KeycapTier.Hex("#5A60A8"), true, 2f).rectTransform; // 밝은 테두리
+            UI.Place(frame, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(948, height + 8));
             var win = UI.Img(root, Palette.Window, true, 2f).rectTransform;
             UI.Place(win, new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(940, height));
+            var head = UI.Img(win, KeycapTier.Hex("#252851"), true, 2f).rectTransform; // 제목 띠
+            UI.Place(head, new Vector2(0.5f, 1), new Vector2(0, -10), new Vector2(920, 110));
+            head.GetComponent<Image>().raycastTarget = false;
 
-            var t = UI.Label(win, title, 58, Color.white);
-            UI.Place(t.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -40), new Vector2(860, 80));
+            var t = UI.Label(win, title, 56, Color.white);
+            UI.Place(t.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -25), new Vector2(860, 80));
+            UI.BestFit(t, 30);
+            var ts = t.gameObject.AddComponent<Shadow>(); ts.effectColor = new Color(0, 0, 0, 0.5f); ts.effectDistance = new Vector2(0, -4);
 
             if (closeButton)
             {

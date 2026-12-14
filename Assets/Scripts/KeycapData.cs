@@ -161,11 +161,12 @@ namespace KeycapIdle
         public const int RevivePerDay = 3;          // 부서진 키캡 광고로 되살리기, 하루 횟수
 
         // ── TP 꾸러미 (상점, 광고 1번씩). 큰 꾸러미일수록 다시 받기까지 오래 기다려요 ──
-        // 가장 큰 꾸러미도 강화 1번 값을 통째로 주지는 않아요 (최대 80%).
+        // 강화 1번 값의 15% → 30% → 60% → 100%, 황금 금고는 하루 1번 강화 3번 값(300%).
         public static readonly string[] PackNames = { "동전 한 줌", "작은 주머니", "두둑한 주머니", "보물 상자", "황금 금고" };
-        static readonly double[] PackPercent = { 0.10, 0.20, 0.35, 0.50, 0.80 };
-        static readonly double[] PackMin = { 10, 20, 35, 50, 80 };
-        public static readonly int[] PackCooldownSeconds = { 60, 5 * 60, 15 * 60, 60 * 60, 3 * 60 * 60 };
+        static readonly double[] PackPercent = { 0.15, 0.30, 0.60, 1.00, 3.00 };
+        static readonly double[] PackMin = { 15, 30, 60, 100, 300 };
+        public static readonly int[] PackCooldownSeconds = { 60, 5 * 60, 20 * 60, 60 * 60, 0 };
+        public const int DailyPack = 4; // 황금 금고: 시간 대신 하루 1번 (자정에 다시 받기)
         public const int PackCount = 5;
 
         // ── 7일 출석 선물 (광고 없이 하루 1번, 빠진 날이 있어도 이어서) ──

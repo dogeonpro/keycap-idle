@@ -54,13 +54,58 @@ namespace KeycapIdle
                     float cx = Mathf.Clamp(fx, r, s - r), cy = Mathf.Clamp(fy, r, s - r);
                     float d = Vector2.Distance(new Vector2(fx, fy), new Vector2(cx, cy));
                     byte a = (byte)(Mathf.Clamp01(r - d + 0.5f) * 255);
-                    px[y * s + x] = new Color32(255, 255, 255, a);
+                    // 위는 밝고 아래로 갈수록 살짝 어두워져서 납작한 판 대신 도톰해 보여요
+                    float shade = Mathf.Lerp(0.86f, 1f, fy / s);
+                    byte c = (byte)(shade * 255);
+                    px[y * s + x] = new Color32(c, c, c, a);
                 }
                 tex.SetPixels32(px);
                 tex.Apply();
                 _round = Sprite.Create(tex, new Rect(0, 0, s, s), new Vector2(0.5f, 0.5f), 100f, 0,
                     SpriteMeshType.FullRect, new Vector4(r, r, r, r));
                 return _round;
+            }
+        }
+
+        static Sprite _key;
+
+        /// <summary>
+        /// 버튼용 '키캡' 스프라이트: 아래쪽에 두꺼운 그림자 턱 + 위쪽 반짝임.
+        /// 눌리면 글자가 턱 쪽으로 내려가서 진짜 키를 누르는 느낌.
+        /// </summary>
+        public static Sprite KeySprite
+        {
+            get
+            {
+                if (_key != null) return _key;
+                const int s = 64, lip = 9;
+                const float r = 20f;
+                var tex = new Texture2D(s, s, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+                var px = new Color32[s * s];
+                float Cov(float fx, float fy, float y0, float y1)
+                {
+                    float cx = Mathf.Clamp(fx, r, s - r), cy = Mathf.Clamp(fy, y0 + r, y1 - r);
+                    return Mathf.Clamp01(r - Vector2.Distance(new Vector2(fx, fy), new Vector2(cx, cy)) + 0.5f);
+                }
+                for (int y = 0; y < s; y++)
+                for (int x = 0; x < s; x++)
+                {
+                    float fx = x + 0.5f, fy = y + 0.5f;
+                    float body = Cov(fx, fy, lip, s);      // 위 판
+                    float under = Cov(fx, fy, 0, s - lip); // 아래 턱
+                    float a = Mathf.Max(body, under);
+                    float t = (fy - lip) / (s - lip);
+                    float bodyShade = Mathf.Lerp(0.88f, 1f, t);
+                    if (fy > s - 7 && body > 0.99f) bodyShade = 1f; // 위 테두리 반짝
+                    float shade = Mathf.Lerp(0.58f, bodyShade, body);
+                    byte c = (byte)(shade * 255);
+                    px[y * s + x] = new Color32(c, c, c, (byte)(a * 255));
+                }
+                tex.SetPixels32(px);
+                tex.Apply();
+                _key = Sprite.Create(tex, new Rect(0, 0, s, s), new Vector2(0.5f, 0.5f), 100f, 0,
+                    SpriteMeshType.FullRect, new Vector4(r, r + lip, r, r));
+                return _key;
             }
         }
 
@@ -138,6 +183,7 @@ namespace KeycapIdle
         public static UIButton Btn(Transform parent, string label, Color color, int fontSize, UnityAction onClick)
         {
             var img = Img(parent, color, true, 1.2f);
+            img.sprite = KeySprite;
             img.gameObject.name = "Button";
             var b = img.gameObject.AddComponent<Button>();
             b.targetGraphic = img;
@@ -155,9 +201,13 @@ namespace KeycapIdle
             });
             var t = Label(img.transform, label, fontSize, Color.white);
             Stretch(t.rectTransform);
-            t.rectTransform.offsetMin = new Vector2(10, 6);
-            t.rectTransform.offsetMax = new Vector2(-10, -6);
+            t.rectTransform.offsetMin = new Vector2(10, 12); // 아래 턱만큼 위로
+            t.rectTransform.offsetMax = new Vector2(-10, -4);
             BestFit(t, 16);
+            var sh = t.gameObject.AddComponent<Shadow>();
+            sh.effectColor = new Color(0, 0, 0, 0.35f);
+            sh.effectDistance = new Vector2(0, -3);
+            img.gameObject.AddComponent<KeyPress>().Label = t.rectTransform;
             return new UIButton { Button = b, Image = img, Label = t };
         }
 
@@ -167,6 +217,23 @@ namespace KeycapIdle
             o.effectColor = new Color(0, 0, 0, 0.75f);
             o.effectDistance = new Vector2(dist, -dist);
         }
+    }
+
+    /// <summary>버튼을 누르는 동안 글자가 살짝 내려가요 (키를 누르는 느낌).</summary>
+    public class KeyPress : MonoBehaviour, UnityEngine.EventSystems.IPointerDownHandler, UnityEngine.EventSystems.IPointerUpHandler, UnityEngine.EventSystems.IPointerExitHandler
+    {
+        public RectTransform Label;
+        bool down;
+        void Set(bool d)
+        {
+            if (Label == null || d == down) return;
+            down = d;
+            Label.anchoredPosition += new Vector2(0, d ? -6 : 6);
+        }
+        public void OnPointerDown(UnityEngine.EventSystems.PointerEventData e) => Set(true);
+        public void OnPointerUp(UnityEngine.EventSystems.PointerEventData e) => Set(false);
+        public void OnPointerExit(UnityEngine.EventSystems.PointerEventData e) => Set(false);
+        void OnDisable() => Set(false);
     }
 
     public static class Palette
