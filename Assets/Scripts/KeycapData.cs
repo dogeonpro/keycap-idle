@@ -131,9 +131,13 @@ namespace KeycapIdle
         public static double TapValue(int level) => Math.Floor(1 + level + 0.5 * level * level);
 
         // 자동 타건기: 1초마다 자동으로 n번 눌러 줌 (방치 요소)
-        public const int MaxAutoLevel = 10;
-        public static double AutoCost(int autoLevel) => Math.Ceiling(250 * Math.Pow(3.0, autoLevel));
-        public const double AutoTapEfficiency = 0.2; // 자동 타건 1레벨 = 1초에 0.2번 누르기
+        // ── 자동 타건기: 키캡 단계와 상관없이 타건기 레벨로만 수입이 정해져요 ──
+        public const int MaxAutoLevel = 50;
+        /// <summary>지금 레벨 → 다음 레벨 가격. 300에서 시작해 레벨마다 1.24배.</summary>
+        public static double AutoCost(int autoLevel) => Math.Ceiling(300 * Math.Pow(1.24, autoLevel));
+        /// <summary>1초에 버는 TP. 0.5 x 레벨 x 1.12^레벨 (Lv1 0.6, Lv10 15.5, Lv30 449, Lv50 7,225).</summary>
+        public static double AutoIncome(int autoLevel) =>
+            autoLevel <= 0 ? 0 : Math.Round(0.5 * autoLevel * Math.Pow(1.12, autoLevel), 1);
 
         // ── 광고 보상 ──
         public const int RevivePerDay = 3;          // 부서진 키캡 광고로 되살리기, 하루 횟수

@@ -198,7 +198,7 @@ namespace KeycapIdle
 
         double AutoRate(bool withBoost = true)
         {
-            double r = data.autoLevel * KeycapData.TapValue(data.level) * KeycapData.AutoTapEfficiency;
+            double r = KeycapData.AutoIncome(data.autoLevel);
             return withBoost ? r * BoostMult : r;
         }
 
@@ -455,8 +455,6 @@ namespace KeycapIdle
             sfx.pitch = 1f;
             sfx.PlayOneShot(c);
         }
-
-        static string AutoTaps(int lv) => (lv * KeycapData.AutoTapEfficiency).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
 
         float tpAdReadyAt;
 
@@ -994,8 +992,8 @@ namespace KeycapIdle
             var win = OpenPanel("자동 타건기", 620);
             bool max = data.autoLevel >= KeycapData.MaxAutoLevel;
             string desc = max ? "최고 레벨이에요!"
-                : $"1초에 {AutoTaps(data.autoLevel)}번 → {AutoTaps(data.autoLevel + 1)}번 자동으로 눌러줘요\n(꺼 둔 동안에도 최대 1시간 모아요)";
-            var row = Row(win, -160, $"자동 타건기 Lv.{data.autoLevel}", desc);
+                : $"1초에 {NumberFormat.Rate(KeycapData.AutoIncome(data.autoLevel))} TP → <color=#FFE066>{NumberFormat.Rate(KeycapData.AutoIncome(data.autoLevel + 1))} TP</color>\n(꺼 둔 동안에도 최대 1시간 모아요)";
+            var row = Row(win, -160, $"자동 타건기 Lv.{data.autoLevel} <size=32>/ {KeycapData.MaxAutoLevel}</size>", desc);
             double cost = KeycapData.AutoCost(data.autoLevel);
             string label = max ? "MAX" : NumberFormat.Fmt(cost) + " TP";
             Color color = max ? Palette.Disabled : (data.points >= cost ? Palette.Green : Palette.Disabled);
