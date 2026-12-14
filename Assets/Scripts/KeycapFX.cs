@@ -4,16 +4,15 @@ using UnityEngine;
 namespace KeycapIdle
 {
     /// <summary>
-    /// 강화 단계에 따라 키캡 주위가 점점 화려해지는 효과.
+    /// 키캡 주위 오라 모양. 강화 단계가 아니라 **오라 창에서 고른 오라**를 보여줘요 (AuraData.cs).
     ///
-    ///  +3  은은한 후광 + 바닥에 번지는 빛 + 키캡을 비추는 색 조명
-    ///  +5  위로 떠오르는 불티(반짝이)
-    ///  +8  바닥에서 도는 에너지 링
-    ///  +11 플라즈마 번개가 키캡에서 튀어나감 (단계가 오를수록 줄기가 많아짐)
-    ///  +14 키캡 주위를 도는 플라즈마 구슬 (꼬리가 남음)
-    ///  +17 키캡을 감싸는 불꽃 오라
-    ///  +20 색이 계속 바뀌는 최고 단계, 모든 효과 최대
-    ///  (위 숫자는 "효과 단계"예요. 강화 +12까지는 같고, 그 위는 FxLevel로 늘려서 +30이 효과 단계 20)
+    ///  은은한 후광   후광 + 바닥 빛        반짝이 불티  위로 떠오르는 불씨
+    ///  플라즈마 번개 키캡에서 튀는 번개     에너지 링    바닥에서 도는 고리
+    ///  빛 구슬       주위를 도는 구슬       그림자 오라  검보라 연기(불꽃)
+    ///  눈꽃 오라     하얀 눈송이            별가루 오라  금빛 별가루 + 고리
+    ///  물결 오라     바닥 물결 고리         황금 왕관    금빛 후광·고리·구슬
+    ///  무지개 금빛   모든 효과 + 무지개 색
+    /// 오라 레벨이 높을수록 크고 화려해져요.
     ///
     /// 강화 성공(Spin) 때는 바닥에 충격파가 퍼지고 후광이 번쩍해요.
     /// </summary>
@@ -29,8 +28,10 @@ namespace KeycapIdle
         readonly List<Transform> wisps = new List<Transform>();
         readonly List<TrailRenderer> wispTrails = new List<TrailRenderer>();
 
-        int level = -1;
-        float strength;          // 0~1, 단계에 따라
+        int styleKey = int.MinValue; // 지금 보이는 오라 (바뀔 때만 다시 설정)
+        bool active, haloOn, rainbow;
+        float haloGain = 1f;     // 후광이 주인공인 오라(은은한 후광·눈꽃)는 더 밝게
+        float strength;          // 0~1, 오라 레벨에 따라
         int boltCount, wispCount;
         Color fxColor = Color.white;
         float shockT = -1f, flash;
@@ -104,59 +105,78 @@ namespace KeycapIdle
             flames = MakeFlames();
         }
 
-        // ───────────────────────── 단계 설정 ─────────────────────────
+        // ───────────────────────── 오라 모양 설정 ─────────────────────────
 
         /// <summary>
-        /// 강화 단계(+0~+30)를 효과 단계(0~20)로 바꿔요. +12까지는 그대로,
-        /// 그 위는 천천히 올라가서 +30에서 모든 효과가 최대가 돼요.
+        /// 고른 오라의 모양으로 바꿔요 (aura = -1이면 아무것도 안 보임).
+        /// 오라 레벨이 높을수록 조금 더 크고 화려해져요.
         /// </summary>
-        public static int FxLevel(int lv) => lv <= 12 ? lv : 12 + (lv - 12) * 8 / (KeycapData.MaxLevel - 12);
-
-        public void SetLevel(int realLevel)
+        public void SetAura(int aura, int auraLevel)
         {
-            int lv = FxLevel(realLevel);
-            if (lv == level) return;
-            level = lv;
-            strength = lv < 3 ? 0f : Mathf.Clamp01((lv - 2) / 18f);
-            fxColor = ColorFor(lv);
+            bool on = aura >= 0 && auraLevel > 0;
+            int key = on ? aura * 100 + auraLevel : -1;
+            if (key == styleKey) return;
+            styleKey = key;
+            active = on;
 
-            halo.gameObject.SetActive(lv >= 3);
-            floorGlow.gameObject.SetActive(lv >= 3);
-            ring.gameObject.SetActive(lv >= 8);
+            float k = on ? Mathf.Clamp01((auraLevel - 1) / 9f) : 0f;
+            bool haloV = false, floorV = false, ringV = false;
+            float spark = 0f, flame = 0f;
+            int bolt = 0, wisp = 0;
+            rainbow = false;
+            switch (on ? (AuraId)aura : (AuraId)(-1))
+            {
+                case AuraId.Halo: haloV = floorV = true; break;
+                case AuraId.Ember: haloV = true; spark = Mathf.Lerp(20f, 45f, k); break;
+                case AuraId.Bolt: haloV = true; bolt = 2 + Mathf.RoundToInt(k * 4); break;
+                case AuraId.Ring: haloV = floorV = ringV = true; break;
+                case AuraId.Orb: haloV = true; wisp = 2 + Mathf.RoundToInt(k * 2); break;
+                case AuraId.Shadow: floorV = true; flame = Mathf.Lerp(25f, 45f, k); break;
+                case AuraId.Snow: haloV = true; spark = Mathf.Lerp(20f, 40f, k); break;
+                case AuraId.Stardust: ringV = true; spark = Mathf.Lerp(35f, 60f, k); break;
+                case AuraId.Wave: floorV = ringV = true; break;
+                case AuraId.Crown: haloV = floorV = ringV = true; spark = Mathf.Lerp(15f, 30f, k); wisp = 2; break;
+                case AuraId.Rainbow:
+                    haloV = floorV = ringV = true; spark = 60f; flame = 55f; bolt = 6; wisp = 4; rainbow = true;
+                    break;
+            }
+            strength = !on ? 0f : rainbow ? Mathf.Lerp(0.8f, 1f, k) : Mathf.Lerp(0.35f, 0.75f, k);
+            haloOn = haloV;
+            haloGain = on && (AuraId)aura == AuraId.Halo ? 2.2f : on && (AuraId)aura == AuraId.Snow ? 1.7f : 1f;
 
-            // 불티
+            halo.gameObject.SetActive(haloV);
+            floorGlow.gameObject.SetActive(floorV);
+            ring.gameObject.SetActive(ringV);
+
             var em = sparks.emission;
-            em.rateOverTime = lv >= 5 ? Mathf.Lerp(14f, 60f, (lv - 5) / 15f) : 0f;
+            em.rateOverTime = spark;
             var sm = sparks.main;
             sm.startSize = new ParticleSystem.MinMaxCurve(0.04f, Mathf.Lerp(0.08f, 0.13f, strength));
 
-            // 불꽃 오라
             var fe = flames.emission;
-            fe.rateOverTime = lv >= 17 ? Mathf.Lerp(28f, 60f, (lv - 17) / 3f) : 0f;
+            fe.rateOverTime = flame;
 
-            // 플라즈마 번개
-            boltCount = lv < 11 ? 0 : lv >= 20 ? 8 : 1 + (lv - 11) * 5 / 8;
+            boltCount = bolt;
             while (bolts.Count < boltCount) bolts.Add(MakeBolt());
             for (int i = 0; i < bolts.Count; i++)
             {
-                bool on = i < boltCount;
-                bolts[i].outer.enabled = bolts[i].core.enabled = on;
+                bool b = i < boltCount;
+                bolts[i].outer.enabled = bolts[i].core.enabled = b;
             }
 
-            // 도는 플라즈마 구슬
-            wispCount = lv < 14 ? 0 : lv >= 20 ? 5 : lv >= 17 ? 3 : 2;
+            wispCount = wisp;
             while (wisps.Count < wispCount) MakeWisp();
             for (int i = 0; i < wisps.Count; i++)
             {
-                bool on = i < wispCount;
-                if (wisps[i].gameObject.activeSelf != on)
+                bool w = i < wispCount;
+                if (wisps[i].gameObject.activeSelf != w)
                 {
-                    wisps[i].gameObject.SetActive(on);
+                    wisps[i].gameObject.SetActive(w);
                     wispTrails[i].Clear();
                 }
             }
 
-            ApplyColor(fxColor);
+            ApplyColor(on ? Auras.ColorOf(aura) : Color.white);
         }
 
         /// <summary>강화 성공 연출: 충격파 + 번쩍.</summary>
@@ -165,18 +185,7 @@ namespace KeycapIdle
             shockT = 0f;
             flash = 1f;
             shock.gameObject.SetActive(true);
-            if (level >= 5) sparks.Emit(20 + level * 3);
-        }
-
-        /// <summary>단계별 효과 색: 하늘색 → 파랑 → 보라 → 분홍 → 금색.</summary>
-        static Color ColorFor(int lv)
-        {
-            if (lv >= 20) return KeycapTier.Hex("#FFC94A");
-            if (lv >= 17) return KeycapTier.Hex("#FF5FB8");
-            if (lv >= 14) return KeycapTier.Hex("#B45CFF");
-            if (lv >= 11) return KeycapTier.Hex("#6F7BFF");
-            if (lv >= 8) return KeycapTier.Hex("#4FA8FF");
-            return KeycapTier.Hex("#5FD8FF");
+            sparks.Emit(active ? 45 : 25);
         }
 
         void ApplyColor(Color c)
@@ -203,10 +212,10 @@ namespace KeycapIdle
 
         void LateUpdate()
         {
-            if (level < 0) return;
+
             float t = Time.time, dt = Time.unscaledDeltaTime;
 
-            if (level >= 20) // 최고 단계: 색이 천천히 무지개처럼
+            if (rainbow) // 무지개 금빛: 색이 천천히 무지개처럼
             {
                 var h = Color.HSVToRGB(Mathf.Repeat(t * 0.07f, 1f), 0.65f, 1f);
                 ApplyColor(Color.Lerp(KeycapTier.Hex("#FFC94A"), h, 0.2f + 0.2f * Mathf.Sin(t * 0.5f)));
@@ -216,20 +225,20 @@ namespace KeycapIdle
             float pulse = 0.82f + 0.18f * Mathf.Sin(t * 2.6f) + 0.05f * Mathf.Sin(t * 11.3f);
 
             // 후광 (항상 카메라를 바라봄)
-            float haloAmount = (level >= 3 ? Mathf.Lerp(0.28f, 0.45f, strength) * pulse : 0f) + flash * 0.6f;
+            float haloAmount = (haloOn ? Mathf.Lerp(0.28f, 0.45f, strength) * haloGain * pulse : 0f) + flash * 0.6f;
             halo.gameObject.SetActive(haloAmount > 0.001f);
             if (haloAmount > 0.001f)
             {
                 halo.rotation = cam.rotation;
                 float size = Mathf.Lerp(2.3f, 3.6f, strength) * (0.95f + 0.05f * pulse) + flash * 1.2f;
                 halo.localScale = new Vector3(size, size, 1);
-                haloMat.SetColor("_Color", Glow(level >= 3 ? fxColor : Color.white, haloAmount));
+                haloMat.SetColor("_Color", Glow(active ? fxColor : Color.white, haloAmount));
             }
             if (floorGlow.gameObject.activeSelf)
             {
                 float s = Mathf.Lerp(2.3f, 3.6f, strength);
                 floorGlow.localScale = new Vector3(s, 1, s);
-                floorGlowMat.SetColor("_Color", Glow(fxColor, Mathf.Lerp(0.35f, 0.5f, strength) * pulse + flash * 0.5f));
+                floorGlowMat.SetColor("_Color", Glow(fxColor, Mathf.Lerp(0.35f, 0.5f, strength) * haloGain * pulse + flash * 0.5f));
             }
             if (ring.gameObject.activeSelf)
             {
@@ -248,7 +257,7 @@ namespace KeycapIdle
                 {
                     float s = Mathf.Lerp(0.8f, 4.2f, 1 - (1 - k) * (1 - k));
                     shock.localScale = new Vector3(s, 1, s);
-                    var c = level >= 3 ? fxColor : Color.white;
+                    var c = active ? fxColor : Color.white;
                     shockMat.SetColor("_Color", Glow(c, (1 - k) * 1.3f));
                 }
             }
@@ -279,10 +288,10 @@ namespace KeycapIdle
             }
 
             // 효과의 빛이 키캡을 비춤 (번개가 칠 때 깜빡)
-            float li = level < 3 ? 0f : Mathf.Lerp(0.5f, 1.3f, strength) * pulse;
+            float li = !active ? 0f : Mathf.Lerp(0.5f, 1.3f, strength) * pulse;
             li += Mathf.Min(boltCount, 4) * 0.08f * (flicker > 0 ? Random.Range(0.6f, 1.4f) : 0f);
             fxLight.intensity = (li + flash * 1.5f) * 0.6f;
-            fxLight.color = level >= 3 ? fxColor : Color.white;
+            fxLight.color = active ? fxColor : Color.white;
         }
 
         /// <summary>번개 한 줄기: 키캡 윗모서리에서 바깥(공중 또는 바닥)으로 지그재그.</summary>

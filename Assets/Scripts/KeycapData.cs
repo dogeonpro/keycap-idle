@@ -217,6 +217,13 @@ namespace KeycapIdle
         public bool repairKit;       // 수리 키트: 부서지면 +0 대신 5단계만 내려감 (부서질 때 1번 씀)
         public long overclockUntil;  // 오버클럭 칩이 끝나는 시각 (UTC Ticks)
         public long[] packReady;     // TP 꾸러미 5개, 각각 다시 받을 수 있는 시각 (UTC Ticks)
+
+        // 오라 (AuraData.cs)
+        public int[] auraLevel;      // 오라 11개의 레벨 (0 = 아직 없음)
+        public int auraShown;        // 키캡 주위에 보여 줄 오라 (-1 = 안 보임). 효과와는 상관없음
+        public int failCount;        // 강화 실패 횟수 (그림자 오라)
+        public int eventUses;        // 2배 이벤트 풍선 쓴 횟수 (눈꽃 오라)
+        public int packClaims;       // TP 꾸러미 받은 횟수 (별가루 오라)
         public int switchType;
         public bool[] ownedSwitch;
         public long lastSaveTicks;
@@ -263,6 +270,15 @@ namespace KeycapIdle
                 packReady = new long[KeycapData.PackCount];
                 if (old != null) Array.Copy(old, packReady, Math.Min(old.Length, KeycapData.PackCount));
             }
+            if (auraLevel == null || auraLevel.Length != Auras.Count)
+            {
+                var old = auraLevel;
+                auraLevel = new int[Auras.Count];
+                if (old != null) Array.Copy(old, auraLevel, Math.Min(old.Length, Auras.Count));
+            }
+            for (int i = 0; i < Auras.Count; i++) auraLevel[i] = Mathf.Clamp(auraLevel[i], 0, Auras.MaxLevel);
+            auraLevel[(int)AuraId.Halo] = Math.Max(1, auraLevel[(int)AuraId.Halo]); // 후광은 처음부터 가지고 있음
+            if (auraShown < -1 || auraShown >= Auras.Count || (auraShown >= 0 && auraLevel[auraShown] <= 0)) auraShown = 0;
         }
     }
 

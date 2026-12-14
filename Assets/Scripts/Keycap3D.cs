@@ -259,7 +259,7 @@ namespace KeycapIdle
             glow = look.Glow;
 
             RenderLegend(tier.Name);
-            if (fx != null) fx.SetLevel(level);
+
         }
 
         /// <summary>스위치 종류에 따라 십자 축 색이 바뀜 (적축/갈축/청축).</summary>
@@ -271,6 +271,9 @@ namespace KeycapIdle
 
         public void Press() => pressT = PressTime;
         public void Spin() { spinT = SpinTime; if (fx != null) fx.Pulse(); }
+
+        /// <summary>키캡 주위에 보일 오라 (-1 = 안 보임).</summary>
+        public void SetAura(int aura, int level) { if (fx != null) fx.SetAura(aura, level); }
 
         /// <summary>강화 중 덜덜 떨림 세기 (0이면 멈춤).</summary>
         public void SetShake(float amount) => shake = amount;

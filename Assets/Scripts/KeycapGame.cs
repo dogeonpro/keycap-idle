@@ -16,7 +16,7 @@ namespace KeycapIdle
     public class KeycapGame : MonoBehaviour
     {
         public const string SaveKey = "keycap_enhance_save_v2";
-        const double OfflineCapSeconds = 60 * 60; // 오프라인 보상 최대 1시간
+        double OfflineCapSeconds => 60 * 60 + Auras.OfflineBonusSeconds(data); // 오프라인 보상 최대 1시간 (+후광 오라)
         const float BoostSeconds = 60f;
         const int SellConfirmFromLevel = 5;
 
@@ -117,7 +117,7 @@ namespace KeycapIdle
             if (saveTimer >= 5f) { saveTimer = 0; Save(); }
 
             hudTimer += dt;
-            if (hudTimer >= 0.1f) { hudTimer = 0; RefreshHud(); }
+            if (hudTimer >= 0.1f) { hudTimer = 0; RefreshHud(); CheckAuraUnlocks(); }
             UpdatePointsText(dt);
 
             if (toastTimer > 0)
@@ -198,11 +198,11 @@ namespace KeycapIdle
         // ───────────────────────── 경제 ─────────────────────────
 
         double BoostMult => boostLeft > 0 ? 2 : 1;
-        double TapGain => KeycapData.TapValue(data.level) * BoostMult;
+        double TapGain => KeycapData.TapValue(data.level) * BoostMult * Auras.TapMult(data) * Auras.AllMult(data);
 
         double AutoRate(bool withBoost = true)
         {
-            double r = KeycapData.AutoIncome(data.autoLevel);
+            double r = KeycapData.AutoIncome(data.autoLevel) * Auras.AutoMult(data) * Auras.AllMult(data); // 오라 보너스
             if (withBoost && IsActive(data.overclockUntil)) r *= 2; // 오버클럭 칩
             return withBoost ? r * BoostMult : r;
         }
@@ -223,12 +223,15 @@ namespace KeycapIdle
         void TapKeycap()
         {
             double gain = TapGain;
+            bool crit = UnityEngine.Random.value < Auras.CritChance(data); // 반짝이 불티 오라
+            if (crit) gain *= Auras.CritMult;
             data.points += gain;
             data.totalTaps++;
             PlaySwitch();
             if (cap3d != null) cap3d.Press();
-            Punch(0.04f);
-            FloatText(keycapHolder.position, "+" + NumberFormat.Fmt(gain), Color.white, 56);
+            Punch(crit ? 0.1f : 0.04f);
+            if (crit) FloatText(keycapHolder.position, "크리티컬! +" + NumberFormat.Fmt(gain), Auras.ColorOf((int)AuraId.Ember), 70);
+            else FloatText(keycapHolder.position, "+" + NumberFormat.Fmt(gain), Color.white, 56);
             pointsPop = 1f;
             RefreshHud();
         }
@@ -275,6 +278,16 @@ namespace KeycapIdle
                 result = EnhanceResult.Keep;
                 shieldUsed = true;
             }
+            if (result != EnhanceResult.Success)
+            {
+                data.failCount++;
+                double refund = Math.Floor(KeycapData.EnhanceCost(from) * Auras.RefundRate(data)); // 그림자 오라
+                if (refund >= 1)
+                {
+                    data.points += refund;
+                    FloatText(keycapHolder.position, $"그림자 오라 +{NumberFormat.Fmt(refund)} TP", Auras.ColorOf((int)AuraId.Shadow), 44);
+                }
+            }
             data.lube = false; // 윤활유는 결과와 상관없이 1번 쓰면 끝
             if (data.shield && from >= KeycapData.BreakFromLevel)
                 data.shield = false; // 위험 구간에서 강화하면 결과와 상관없이 보호 테이프 1회 소모
@@ -293,7 +306,7 @@ namespace KeycapIdle
                     CheckRecord(from);
                     break;
                 case EnhanceResult.Keep:
-                    data.gauge = Mathf.Min(100f, data.gauge + KeycapData.GaugeFillPerFail(from));
+                    data.gauge = Mathf.Min(100f, data.gauge + KeycapData.GaugeFillPerFail(from) * Auras.GaugeMult(data));
                     Play(errorClip);
                     if (shieldUsed)
                     {
@@ -491,14 +504,17 @@ namespace KeycapIdle
                 noAuto ? "타건기 필요" : null, "자동 타건기가 있어야 쓸 수 있어요!", oc ? "작동 중" : null);
         }
 
+        /// <summary>TP 꾸러미 다시 받기까지 초 (별가루 오라로 줄어듦).</summary>
+        int PackCooldown(int p) => (int)Math.Round(KeycapData.PackCooldownSeconds[p] * Auras.PackCooldownMult(data));
+
         void BuildPacksTab(RectTransform win)
         {
             for (int i = 0; i < KeycapData.PackCount; i++)
             {
                 int p = i;
                 double reward = KeycapData.PackReward(p, data.level);
-                int cd = KeycapData.PackCooldownSeconds[p];
-                string again = cd >= 3600 ? $"{cd / 3600}시간" : $"{cd / 60}분";
+                int cd = PackCooldown(p);
+                string again = cd >= 3600 ? (cd % 3600 == 0 ? $"{cd / 3600}시간" : $"{cd / 3600}시간 {cd % 3600 / 60}분") : cd >= 60 ? (cd % 60 == 0 ? $"{cd / 60}분" : $"{cd / 60}분 {cd % 60}초") : $"{cd}초";
                 var r = StoreRow(win, i, "pack" + (i + 1), KeycapData.PackNames[i],
                     $"<color=#FFE066>{NumberFormat.Fmt(reward)} TP</color>\n(다시 받기: {again})");
                 bool waiting = IsActive(data.packReady[p]);
@@ -508,7 +524,8 @@ namespace KeycapIdle
                         if (IsActive(data.packReady[p])) { Toast($"{Remain(data.packReady[p])} 뒤에 또 받을 수 있어요"); return; }
                         AdService.ShowRewarded(this, panelLayer, () =>
                         {
-                            data.packReady[p] = DateTime.UtcNow.Ticks + TimeSpan.TicksPerSecond * KeycapData.PackCooldownSeconds[p];
+                            data.packReady[p] = DateTime.UtcNow.Ticks + TimeSpan.TicksPerSecond * PackCooldown(p);
+                            data.packClaims++;
                             data.points += reward;
                             Play(discoverClip);
                             Toast($"{KeycapData.PackNames[p]}!\n+{NumberFormat.Fmt(reward)} TP 받았어요!");
@@ -860,12 +877,15 @@ namespace KeycapIdle
             }
             else
             {
-                eventBtn.Label.text = $"광고 보고\n<size=26>60초 TP 2배!</size>";
+                eventBtn.Label.text = $"광고 보고\n<size=26>{EventSeconds:0}초 TP 2배!</size>";
                 eventBtn.Image.color = Palette.Orange;
                 float s = 1f + 0.06f * Mathf.Sin(Time.unscaledTime * 6f);
                 eventBubble.localScale = new Vector3(s, s, 1);
             }
         }
+
+        /// <summary>2배 이벤트 풍선 시간 (기본 60초 + 눈꽃 오라).</summary>
+        float EventSeconds => BoostSeconds + Auras.EventBonusSeconds(data);
 
         void OnEventBubble()
         {
@@ -873,9 +893,10 @@ namespace KeycapIdle
             AdService.ShowRewarded(this, panelLayer, () =>
             {
                 eventShowLeft = 0;
-                boostLeft = BoostSeconds;
+                boostLeft = EventSeconds;
+                data.eventUses++;
                 Play(discoverClip);
-                Toast("60초 동안 TP 2배!\n키캡을 마구 눌러 보세요!");
+                Toast($"{EventSeconds:0}초 동안 TP 2배!\n키캡을 마구 눌러 보세요!");
                 RefreshHud();
             });
         }
@@ -928,14 +949,16 @@ namespace KeycapIdle
             sellBtn.Label.resizeTextForBestFit = false;
             sellBtn.Label.verticalOverflow = VerticalWrapMode.Overflow;
 
-            string[] labels = { "상점", "자동\n타건기", "스위치", "도감", "타건\n챌린지" };
-            Color[] colors = { KeycapTier.Hex("#E0A526"), Palette.Blue, Palette.Purple, Palette.Pink, Palette.Green };
-            UnityEngine.Events.UnityAction[] actions = { OpenStore, OpenShop, OpenSwitches, OpenCollection, OpenChallenge };
-            for (int i = 0; i < 5; i++)
+            string[] labels = { "상점", "자동\n타건기", "오라", "스위치", "도감", "타건\n챌린지" };
+            Color[] colors = { KeycapTier.Hex("#E0A526"), Palette.Blue, KeycapTier.Hex("#C04FD8"), Palette.Purple, Palette.Pink, Palette.Green };
+            UnityEngine.Events.UnityAction[] actions = { OpenStore, OpenShop, OpenAuras, OpenSwitches, OpenCollection, OpenChallenge };
+            for (int i = 0; i < labels.Length; i++)
             {
-                var b = UI.Btn(root, labels[i], colors[i], 36, actions[i]);
-                UI.Place(b.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-412f + i * 206f, 40), new Vector2(194, 135));
-                if (i == 4) challengeBtn = b;
+                var b = UI.Btn(root, labels[i], colors[i], 34, actions[i]);
+                UI.Place(b.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-430f + i * 172f, 40), new Vector2(162, 135));
+                UI.BestFit(b.Label, 22);
+                if (i == labels.Length - 1) challengeBtn = b;
+                if (i == 2) auraBtn = b;
             }
         }
 
@@ -958,7 +981,12 @@ namespace KeycapIdle
 
         void RefreshKeycap()
         {
-            if (cap3d != null) { cap3d.Set(data.level); cap3d.SetSwitch((SwitchType)data.switchType); }
+            if (cap3d != null)
+            {
+                cap3d.Set(data.level);
+                cap3d.SetSwitch((SwitchType)data.switchType);
+                cap3d.SetAura(data.auraShown, data.auraShown >= 0 ? data.auraLevel[data.auraShown] : 0);
+            }
             else keycap.Set(data.level);
             nameText.text = KeycapData.FullName(data.level);
         }
@@ -1055,9 +1083,10 @@ namespace KeycapIdle
 
             ResetChallengeDay();
             int left = ChallengeLeft;
-            challengeBtn.Label.text = left > 0 ? $"챌린지\n<size=30>오늘 {left}번</size>"
-                : !data.challengeAdUsed ? "챌린지\n<size=30>광고 +1</size>" : "챌린지\n<size=30>내일 또!</size>";
+            challengeBtn.Label.text = left > 0 ? $"챌린지\n<size=26>오늘 {left}번</size>"
+                : !data.challengeAdUsed ? "챌린지\n<size=26>광고 +1</size>" : "챌린지\n<size=26>내일 또!</size>";
             challengeBtn.Image.color = left > 0 ? Palette.Green : !data.challengeAdUsed ? KeycapTier.Hex("#2F9A62") : Palette.Disabled;
+            auraBtn.Label.text = auraNew ? "오라\n<size=24><color=#FFE066>NEW!</color></size>" : "오라";
 
         }
 
@@ -1211,12 +1240,22 @@ namespace KeycapIdle
             return row;
         }
 
+        string OfflineCapText
+        {
+            get
+            {
+                int min = (int)Math.Round(OfflineCapSeconds / 60);
+                return min % 60 == 0 ? $"{min / 60}시간" : $"{min / 60}시간 {min % 60}분";
+            }
+        }
+
         void OpenShop()
         {
             var win = OpenPanel("자동 타건기", 620);
+            double auraAuto = Auras.AutoMult(data) * Auras.AllMult(data); // 오라 보너스 포함해서 보여줘요
             bool max = data.autoLevel >= KeycapData.MaxAutoLevel;
             string desc = max ? "최고 레벨이에요!"
-                : $"1초에 {NumberFormat.Rate(KeycapData.AutoIncome(data.autoLevel))} TP → <color=#FFE066>{NumberFormat.Rate(KeycapData.AutoIncome(data.autoLevel + 1))} TP</color>\n(꺼 둔 동안에도 최대 1시간 모아요)";
+                : $"1초에 {NumberFormat.Rate(KeycapData.AutoIncome(data.autoLevel) * auraAuto)} TP → <color=#FFE066>{NumberFormat.Rate(KeycapData.AutoIncome(data.autoLevel + 1) * auraAuto)} TP</color>\n(꺼 둔 동안에도 최대 {OfflineCapText} 모아요)";
             var row = Row(win, -160, $"자동 타건기 Lv.{data.autoLevel} <size=32>/ {KeycapData.MaxAutoLevel}</size>", desc);
             double cost = KeycapData.AutoCost(data.autoLevel);
             string label = max ? "MAX" : NumberFormat.Fmt(cost) + " TP";
@@ -1294,6 +1333,159 @@ namespace KeycapIdle
             UI.BestFit(stats, 18);
         }
 
+        // ───────────────────────── 오라 ─────────────────────────
+        // 목표를 깨면 받고(뽑기 없음), TP로 Lv.10까지 키워요.
+        // 효과는 가지고만 있어도 모두 들어오고, "모양 보기"는 키캡 주위에 보일 오라만 골라요.
+
+        int auraSel;
+        bool auraNew;     // 새 오라를 받았는데 아직 오라 창을 안 열어 봄 → 버튼에 NEW!
+        UIButton auraBtn;
+
+        void CheckAuraUnlocks()
+        {
+            if (data == null || data.auraLevel == null) return;
+            for (int i = 0; i < Auras.Count; i++)
+            {
+                if (data.auraLevel[i] > 0 || !Auras.Earned(i, data)) continue;
+                data.auraLevel[i] = 1;
+                auraNew = true;
+                auraSel = i;
+                Play(discoverClip);
+                Toast($"새 오라를 얻었어요! <color=#FFE066>{Auras.Names[i]}</color>\n<size=30>{Auras.EffectText(i, Auras.Value(data, (AuraId)i))}</size>", 3.5f);
+                Save();
+                RefreshHud();
+                return; // 한 번에 하나씩 알려 줘요
+            }
+        }
+
+        /// <summary>오라 효과 크기 (무지개 금빛 보너스 포함)를 아무 레벨로 계산.</summary>
+        float AuraValueAt(int a, int level)
+        {
+            float v = Auras.Raw(a, level);
+            if (a != (int)AuraId.Rainbow) v *= 1f + Auras.Raw((int)AuraId.Rainbow, data.auraLevel[(int)AuraId.Rainbow]) / 100f;
+            return v;
+        }
+
+        void OpenAuras()
+        {
+            auraNew = false;
+            auraSel = Mathf.Clamp(auraSel, 0, Auras.Count - 1);
+            var win = OpenPanel("오라", 1430);
+
+            int owned = 0;
+            foreach (int l in data.auraLevel) if (l > 0) owned++;
+            var info = UI.Label(win, $"모은 오라 {owned} / {Auras.Count}  <size=28><color=#B8BEE8>· 가지고만 있어도 효과가 모두 들어와요</color></size>", 34, Palette.Yellow);
+            UI.Place(info.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -122), new Vector2(880, 50));
+            UI.BestFit(info, 20);
+
+            // 오라 11개 (4칸 x 3줄)
+            for (int i = 0; i < Auras.Count; i++)
+            {
+                int a = i, lv = data.auraLevel[i];
+                bool sel = i == auraSel;
+                var tile = UI.Btn(win, "", sel ? KeycapTier.Hex("#6A4FB0") : Palette.Row, 20, () => { auraSel = a; OpenAuras(); });
+                UI.Place(tile.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(-318 + (i % 4) * 212, -190 - (i / 4) * 182), new Vector2(200, 170));
+                if (sel) UI.AddOutline(tile.Image, 4f);
+
+                var ic = IconImage(tile.Image.transform, Auras.IconName(i));
+                UI.Place(ic.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -12), new Vector2(84, 84));
+                if (lv <= 0) ic.color = new Color(0, 0, 0, 0.75f); // 아직 없으면 그림자만
+
+                var name = UI.Label(tile.Image.transform, lv > 0 ? Auras.Names[i] : "???", 24, lv > 0 ? Color.white : Palette.SubText);
+                UI.Place(name.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 42), new Vector2(190, 32));
+                UI.BestFit(name, 16);
+                var lvT = UI.Label(tile.Image.transform, lv > 0 ? $"Lv.{lv}" : "잠김", 22, lv >= Auras.MaxLevel ? Palette.Yellow : Palette.SubText);
+                UI.Place(lvT.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 14), new Vector2(190, 28));
+
+                if (data.auraShown == i)
+                {
+                    var tag = UI.Img(tile.Image.transform, Palette.Green, true, 0.6f);
+                    UI.Place(tag.rectTransform, new Vector2(1, 1), new Vector2(-6, -6), new Vector2(72, 30));
+                    var tt = UI.Label(tag.transform, "보는 중", 17, Color.white);
+                    UI.Stretch(tt.rectTransform);
+                }
+            }
+
+            BuildAuraDetail(win, auraSel);
+        }
+
+        void BuildAuraDetail(RectTransform win, int a)
+        {
+            int lv = data.auraLevel[a];
+            bool has = lv > 0, max = lv >= Auras.MaxLevel;
+
+            var box = UI.Img(win, Palette.Row).rectTransform;
+            UI.Place(box, new Vector2(0.5f, 1), new Vector2(0, -745), new Vector2(860, 430));
+
+            var ic = IconImage(box, Auras.IconName(a));
+            UI.Place(ic.rectTransform, new Vector2(0, 1), new Vector2(25, -25), new Vector2(150, 150));
+            if (!has) ic.color = new Color(0, 0, 0, 0.75f);
+
+            var title = UI.Label(box, has ? $"{Auras.Names[a]}  <color=#FFE066>Lv.{lv}</color><size=30> / {Auras.MaxLevel}</size>" : $"{Auras.Names[a]}  <size=30><color=#B8BEE8>(아직 없어요)</color></size>",
+                42, Color.white, TextAnchor.MiddleLeft);
+            UI.Place(title.rectTransform, new Vector2(0, 1), new Vector2(190, -25), new Vector2(640, 60));
+            UI.BestFit(title, 26);
+
+            string body;
+            if (has)
+            {
+                body = $"지금: <color=#FFE066>{Auras.EffectText(a, AuraValueAt(a, lv))}</color>";
+                body += max ? "\n<color=#5FE0A0>최고 레벨이에요!</color>" : $"\n다음 Lv: {Auras.EffectText(a, AuraValueAt(a, lv + 1))}";
+            }
+            else
+            {
+                var (now, goal) = Auras.Progress(a, data);
+                body = $"받는 방법: <color=#FFE066>{Auras.Conditions[a]}</color>\n진행: {NumberFormat.Fmt(Math.Min(now, goal))} / {NumberFormat.Fmt(goal)}";
+                body += $"\n받으면: {Auras.EffectText(a, AuraValueAt(a, 1))}";
+            }
+            var b = UI.Label(box, body, 30, Color.white, TextAnchor.UpperLeft, FontStyle.Normal);
+            UI.Place(b.rectTransform, new Vector2(0, 1), new Vector2(190, -95), new Vector2(640, 160));
+            UI.BestFit(b, 18);
+
+            if (!has)
+            {
+                var (now, goal) = Auras.Progress(a, data);
+                var bar = UI.Img(box, Palette.Socket, true, 1f).rectTransform;
+                UI.Place(bar, new Vector2(0.5f, 0), new Vector2(0, 50), new Vector2(800, 40));
+                var fill = UI.Img(bar, Auras.ColorOf(a), true, 1f).rectTransform;
+                UI.Anchors(fill, 0, 0, (float)Math.Min(1.0, goal > 0 ? now / goal : 0), 1);
+                fill.offsetMin = fill.offsetMax = Vector2.zero;
+                return;
+            }
+
+            // 레벨업 (TP)
+            double cost = Auras.LevelUpCost(lv);
+            var up = UI.Btn(box, max ? "최고 레벨" : $"레벨업\n<size=28>{NumberFormat.Fmt(cost)} TP</size>",
+                max ? Palette.Disabled : data.points >= cost ? Palette.Green : Palette.Disabled, 38, () => LevelUpAura(a));
+            UI.Place(up.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 30), new Vector2(400, 125));
+
+            // 모양 보기 (효과와 상관없이 키캡 주위에 보일 오라만 골라요)
+            bool shown = data.auraShown == a;
+            var look = UI.Btn(box, shown ? "모양 끄기" : "이 모양 보기", shown ? Palette.Disabled : KeycapTier.Hex("#C04FD8"), 38, () =>
+            {
+                data.auraShown = shown ? -1 : a;
+                RefreshKeycap();
+                Save();
+                OpenAuras();
+            });
+            UI.Place(look.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 30), new Vector2(400, 125));
+        }
+
+        void LevelUpAura(int a)
+        {
+            int lv = data.auraLevel[a];
+            if (lv <= 0) return;
+            if (lv >= Auras.MaxLevel) { Toast("최고 레벨이에요!"); return; }
+            if (!Spend(Auras.LevelUpCost(lv))) return;
+            data.auraLevel[a] = lv + 1;
+            Play(successClip);
+            Toast($"{Auras.Names[a]} Lv.{lv + 1}!\n<size=30>{Auras.EffectText(a, AuraValueAt(a, lv + 1))}</size>");
+            if (data.auraShown == a || a == (int)AuraId.Rainbow) RefreshKeycap();
+            Save();
+            RefreshHud();
+            OpenAuras();
+        }
+
         // ───────────────────────── 타건 챌린지 ─────────────────────────
 
         static int Today => (int)(DateTime.Now.Date.Ticks / TimeSpan.TicksPerDay);
@@ -1326,7 +1518,7 @@ namespace KeycapIdle
                 UI.Place(row, new Vector2(0.5f, 1), new Vector2(0, -330 - (m - 1) * 125), new Vector2(860, 110));
                 var name = UI.Label(row, $"<color={MedalColor(m)}>{KeycapData.MedalNames[m]}</color>  {KeycapData.MedalScores[m]}점 이상", 38, Color.white, TextAnchor.MiddleLeft);
                 UI.Place(name.rectTransform, new Vector2(0, 0.5f), new Vector2(30, 0), new Vector2(460, 90));
-                string reward = $"{NumberFormat.Fmt(KeycapData.ChallengeReward(KeycapData.MedalScores[m], data.bestLevel))} TP~";
+                string reward = $"{NumberFormat.Fmt(ChallengeReward(KeycapData.MedalScores[m]))} TP~";
                 if (m == 3) reward += "\n<size=28>+ 보호 테이프</size>";
                 var r = UI.Label(row, reward, 36, Palette.Yellow, TextAnchor.MiddleRight);
                 UI.Place(r.rectTransform, new Vector2(1, 0.5f), new Vector2(-30, 0), new Vector2(360, 100));
@@ -1363,11 +1555,15 @@ namespace KeycapIdle
             RefreshHud();
         }
 
+        /// <summary>챌린지 보상 (물결 오라 + 황금 왕관 오라 보너스 포함).</summary>
+        double ChallengeReward(int score) =>
+            Math.Ceiling(KeycapData.ChallengeReward(score, data.bestLevel) * Auras.ChallengeMult(data) * Auras.AllMult(data));
+
         void OnChallengeFinished(int score)
         {
             challenge = null;
             int medal = KeycapData.Medal(score);
-            double reward = KeycapData.ChallengeReward(score, data.bestLevel);
+            double reward = ChallengeReward(score);
             bool record = score > data.challengeBest;
             if (record) data.challengeBest = score;
             bool shieldGot = medal == 3 && !data.shield;
