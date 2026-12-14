@@ -8,6 +8,9 @@
 #   UNITY_LICENSE  : C:\ProgramData\Unity\Unity_lic.ulf 파일 내용 전체
 #   UNITY_EMAIL    : Unity 계정 이메일
 #   UNITY_PASSWORD : Unity 계정 비밀번호
+# 서명 키 (있으면 늘 같은 키로 서명 → 새 버전을 덮어서 설치 가능. 없으면 임시 키):
+#   ANDROID_KEYSTORE_BASE64 : keycapidle.keystore 파일을 base64 글자로 바꾼 것
+#   ANDROID_KEYSTORE_PASS   : 키 비밀번호
 name: Android APK
 
 on:
@@ -65,6 +68,12 @@ jobs:
           customParameters: -buildNumber ${{ github.run_number }} # 버전 코드용 (CIBuild.cs 참고)
           # Unity 6.7은 새 이미지(버전 4)만 있어서 직접 지정. Unity를 업데이트하면 여기 버전도 같이 바꾸기
           customImage: unityci/editor:ubuntu-6000.7.0f1-android-4
+          # 서명 키 (CIBuild.ApplySigning에서 사용). 키 이름(alias)은 keycapidle
+          androidKeystoreName: keycapidle.keystore
+          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          androidKeyaliasName: keycapidle
+          androidKeyaliasPass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
 
       - name: APK 올리기
         uses: actions/upload-artifact@v4

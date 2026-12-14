@@ -56,6 +56,8 @@ public static class CIBuild
         if (gitRef.StartsWith("refs/tags/v"))
             PlayerSettings.bundleVersion = gitRef.Substring("refs/tags/v".Length);
 
+        ApplySigning();
+
         string dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
@@ -97,6 +99,33 @@ public static class CIBuild
             foreach (var i in icons) i.SetTextures(layers.Take(i.maxLayerCount).ToArray());
             PlayerSettings.SetPlatformIcons(android, kind, icons);
         }
+    }
+
+    /// <summary>
+    /// 서명 키: 늘 같은 키로 서명해야 새 버전을 덮어서 설치할 수 있어요 (기록 유지).
+    /// GitHub Secrets에 키가 있으면 game-ci가 키 파일을 프로젝트 폴더에 풀고
+    /// -androidKeystoreName / -androidKeystorePass / -androidKeyaliasName / -androidKeyaliasPass 인자로 넘겨줘요.
+    /// 키가 없으면(Secrets 비어 있음) 예전처럼 임시 디버그 키로 서명해요.
+    /// </summary>
+    static void ApplySigning()
+    {
+        string ks = Arg("-androidKeystoreName"), ksPass = Arg("-androidKeystorePass");
+        string alias = Arg("-androidKeyaliasName"), aliasPass = Arg("-androidKeyaliasPass");
+        bool ok = !string.IsNullOrEmpty(ks) && !ks.StartsWith("-") && File.Exists(ks)
+                  && !string.IsNullOrEmpty(ksPass) && !ksPass.StartsWith("-")
+                  && !string.IsNullOrEmpty(alias) && !alias.StartsWith("-");
+        if (!ok)
+        {
+            PlayerSettings.Android.useCustomKeystore = false;
+            Debug.LogWarning("CIBuild: 서명 키 없음 - 임시 디버그 키로 서명 (새 버전을 덮어서 설치할 수 없어요)");
+            return;
+        }
+        PlayerSettings.Android.useCustomKeystore = true;
+        PlayerSettings.Android.keystoreName = Path.GetFullPath(ks);
+        PlayerSettings.Android.keystorePass = ksPass;
+        PlayerSettings.Android.keyaliasName = alias;
+        PlayerSettings.Android.keyaliasPass = string.IsNullOrEmpty(aliasPass) || aliasPass.StartsWith("-") ? ksPass : aliasPass;
+        Debug.Log($"CIBuild: 서명 키 사용 ({alias})");
     }
 
     static string Arg(string name)
