@@ -166,6 +166,37 @@ namespace KeycapIdle
         static readonly double[] PackMin = { 10, 20, 35, 50, 80 };
         public static readonly int[] PackCooldownSeconds = { 60, 5 * 60, 15 * 60, 60 * 60, 3 * 60 * 60 };
         public const int PackCount = 5;
+
+        // ── 7일 출석 선물 (광고 없이 하루 1번, 빠진 날이 있어도 이어서) ──
+        public const int AttendDays = 7;
+        public static readonly string[] AttendIcons = { "pack1", "lube", "pack2", "hammer", "pack3", "lube", "pack5" };
+
+        /// <summary>출석 TP 기준: 지금 키캡과 최고 기록의 2/3 중 높은 단계의 강화 비용 (부서진 직후에도 너무 작지 않게).</summary>
+        public static double AttendBase(SaveData d) => EnhanceCost(Math.Max(d.level, d.bestLevel * 2 / 3));
+
+        /// <summary>출석 선물 TP (0이면 TP 없음). 7일째가 가장 커요 (강화 1번 값).</summary>
+        public static double AttendTP(int day, SaveData d)
+        {
+            double[] pct = { 0.3, 0, 0.5, 0, 0.7, 0.3, 1.0 };
+            double[] min = { 50, 0, 100, 0, 150, 50, 300 };
+            return pct[day] <= 0 ? 0 : Math.Max(min[day], Math.Ceiling(AttendBase(d) * pct[day]));
+        }
+
+        /// <summary>출석 선물 설명 (짧게).</summary>
+        public static string AttendLabel(int day, SaveData d)
+        {
+            double tp = AttendTP(day, d);
+            string t = tp > 0 ? NumberFormat.Fmt(tp) + " TP" : "";
+            switch (day)
+            {
+                case 1: return "윤활유";
+                case 3: return "장인의 망치";
+                case 5: return "윤활유\n+ " + t;
+                case 6: return t + "\n+ 보호 테이프";
+                default: return t;
+            }
+        }
+
         public static double PackReward(int pack, int level) =>
             Math.Max(PackMin[pack], Math.Ceiling(EnhanceCost(level) * PackPercent[pack]));
 
@@ -227,6 +258,11 @@ namespace KeycapIdle
         public int failCount;        // 강화 실패 횟수 (그림자 오라)
         public int eventUses;        // 2배 이벤트 풍선 쓴 횟수 (눈꽃 오라)
         public int packClaims;       // TP 꾸러미 받은 횟수 (별가루 오라)
+
+        // 출석 선물 / 처음 안내
+        public int attendDay;        // 마지막으로 출석 선물을 받은 날 (0001-01-01부터 며칠째, 0 = 아직)
+        public int attendCount;      // 지금까지 받은 출석 선물 수 (7일마다 한 바퀴)
+        public int tutorialStep;     // 처음 안내 단계 (99 = 끝)
         public int switchType;
         public bool[] ownedSwitch;
         public long lastSaveTicks;
