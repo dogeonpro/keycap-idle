@@ -7,7 +7,7 @@ namespace KeycapIdle
     /// 키캡 종류 (키캡 트리 + 히든 키캡).
     /// - 트리 키캡 6개: 위 키캡을 마스터(목표 단계 처음 도착)해야 아래 키캡이 열려요.
     /// - 히든 키캡 6개: 트리 밖. 조건을 깨면 열려요 (도감에는 ??? 로 숨어 있음).
-    /// - 모양은 키캡 종류가, 색·재질은 강화 단계가 정해요 ("말랑 모양 알루미늄 키캡").
+    /// - 모양·강화 모습·누르는 느낌·소리가 키캡 종류마다 달라요 (CapSkins.cs).
     /// - 키캡마다 강화 단계를 따로 가지고, 끼고 있는 키캡의 특징만 적용돼요.
     /// - 마스터한 트리 키캡 1개마다 모든 TP +5% (영구).
     /// </summary>
@@ -24,9 +24,6 @@ namespace KeycapIdle
 
         /// <summary>히든 키캡 윗면 글자 (트리 키캡은 단계 이름이 찍혀요).</summary>
         public static readonly string[] Legends = { null, null, null, null, null, null, "냥", "ERR", "!", "공룡", "ESC", "우주" };
-
-        /// <summary>히든 키캡 고유 색 (단계 색과 섞어요).</summary>
-        public static readonly string[] Tints = { null, null, null, null, null, null, "#FFC7D9", "#20222C", "#BFE9FF", "#6DB54A", "#C7B8FF", "#2A2D6E" };
 
         /// <summary>마스터 단계 (트리 키캡만).</summary>
         public static readonly int[] MasterLevel = { 20, 20, 20, 22, 25, 30, 0, 0, 0, 0, 0, 0 };
@@ -151,15 +148,5 @@ namespace KeycapIdle
         /// <summary>모든 TP 배수: 마스터 1개당 +5%, 우주 키캡을 끼면 +10% 더.</summary>
         public static float AllMult(SaveData d) =>
             1f + MasterBonus * MasteredCount(d) + (K(d) == (int)CapKind.Galaxy ? 0.1f : 0f);
-
-        /// <summary>히든 키캡 색을 단계 색과 섞어요 (트리 키캡은 단계 색 그대로).</summary>
-        public static Color Tinted(int k, Color tierColor)
-        {
-            if (Tints[k] == null) return tierColor;
-            var t = KeycapTier.Hex(Tints[k]);
-            var c = Color.Lerp(tierColor, t, 0.65f);
-            c.a = tierColor.a;
-            return c;
-        }
     }
 }

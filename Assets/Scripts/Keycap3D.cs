@@ -68,7 +68,7 @@ namespace KeycapIdle
 
         void ApplySurface(Material m, int tier)
         {
-            int kind = (int)SurfaceByTier[tier, 0];
+            int kind = tier >= 0 ? (int)SurfaceByTier[tier, 0] : -1;
             bool ok = kind >= 0 && surf != null && surf[kind * 3] != null && surf[kind * 3 + 1] != null && surf[kind * 3 + 2] != null;
             if (!ok)
             {
@@ -239,28 +239,29 @@ namespace KeycapIdle
         public void Set(int level)
         {
             tierIndex = KeycapData.TierIndex(level);
-            var tier = KeycapData.Tiers[tierIndex];
-            var look = KeycapData.Looks[tierIndex];
-            bool glassy = look.Alpha < 0.99f;
+            skin = CapSkins.Get(kind, level); // 키캡 종류마다 다른 강화 모습
+            bool glassy = skin.Alpha < 0.99f;
 
             var m = glassy ? glassMat : opaqueMat;
             capRenderer.sharedMaterial = m;
             capRenderer.shadowCastingMode = glassy
                 ? UnityEngine.Rendering.ShadowCastingMode.Off
                 : UnityEngine.Rendering.ShadowCastingMode.On;
-            baseColor = CapKinds.Tinted(kind, tier.Top); // 히든 키캡은 고유 색을 섞어요
-            baseColor.a = look.Alpha;
+            baseColor = skin.Top;
+            baseColor.a = skin.Alpha;
             m.SetColor("_Color", baseColor);
-            m.SetFloat("_Metallic", look.Metallic);
-            m.SetFloat("_Glossiness", look.Smooth);
-            m.SetColor("_LegendColor", tier.Text);
-            if (m.HasProperty("_Grain")) m.SetFloat("_Grain", GrainByTier[tierIndex]);
-            if (!glassy) ApplySurface(m, tierIndex);
-            glow = look.Glow;
+            m.SetFloat("_Metallic", skin.Metallic);
+            m.SetFloat("_Glossiness", skin.Smooth);
+            m.SetColor("_LegendColor", skin.Text);
+            if (m.HasProperty("_Grain")) m.SetFloat("_Grain", skin.Surf >= 0 ? GrainByTier[skin.Surf] : 0f);
+            if (!glassy) ApplySurface(m, skin.Surf);
+            glow = skin.Glow;
 
-            RenderLegend(CapKinds.Legends[kind] ?? tier.Name);
-
+            RenderLegend(CapKinds.Legends[kind] ?? skin.Name);
         }
+
+        CapSkin skin;
+        float wobT = 99f, flashT;
 
         int kind;
         readonly Mesh[] kindMeshes = new Mesh[CapKinds.Count];
@@ -284,7 +285,11 @@ namespace KeycapIdle
             stemMat.SetColor("_Color", KeycapTier.Hex(hex));
         }
 
-        public void Press() => pressT = PressTime;
+        public void Press()
+        {
+            var p = CapSkins.Press[kind];
+            pressT = p.Time; wobT = 0f; flashT = p.Flash > 0 ? 0.18f : 0f;
+        }
         public void Spin() { spinT = SpinTime; if (fx != null) fx.Pulse(); }
 
         /// <summary>키캡 주위에 보일 오라 (-1 = 안 보임).</summary>
@@ -296,14 +301,24 @@ namespace KeycapIdle
         void Update()
         {
             float dt = Time.unscaledDeltaTime;
+            var ps = CapSkins.Press[kind];
             pressT = Mathf.Max(0, pressT - dt);
             spinT = Mathf.Max(0, spinT - dt);
+            wobT += dt;
+            flashT = Mathf.Max(0, flashT - dt);
 
-            float press = pressT / PressTime;
-            var pos = new Vector3(0, CapRestY - PressDepth * press, 0);
+            float press = ps.Time > 0 ? pressT / ps.Time : 0;
+            // 출렁임: 눌렀다 놓으면 몇 번 통통 튀다가 멈춰요 (말랑·고양이 발·공룡)
+            float wob = ps.WobFreq > 0 ? Mathf.Exp(-wobT * ps.WobDecay) * Mathf.Sin(wobT * ps.WobFreq * 2 * Mathf.PI) : 0;
+            float sq = ps.Squash * (press + 0.6f * wob);
+            float baseScale = CapKinds.Shapes[kind][10];
+            cap.localScale = new Vector3(baseScale * (1 + sq * 0.6f), baseScale * (1 - sq), baseScale * (1 + sq * 0.6f));
+
+            var pos = new Vector3(0, CapRestY - ps.Depth * press, 0);
             if (shake > 0) pos += new Vector3(Random.Range(-shake, shake), Random.Range(0, shake * 0.5f), Random.Range(-shake, shake));
+            if (ps.Jitter > 0 && wobT < 0.2f) pos += new Vector3(Random.Range(-ps.Jitter, ps.Jitter), 0, Random.Range(-ps.Jitter, ps.Jitter) * 0.5f);
             cap.localPosition = pos;
-            stem.localPosition = new Vector3(0, 0.28f - PressDepth * press, 0);
+            stem.localPosition = new Vector3(0, 0.28f - ps.Depth * press, 0);
 
             float yaw = Mathf.Sin(Time.time * 0.8f) * 4f;
             if (spinT > 0)
@@ -311,24 +326,30 @@ namespace KeycapIdle
                 float k = 1f - spinT / SpinTime;
                 yaw += 360f * (1f - (1f - k) * (1f - k));
             }
-            cap.localRotation = Quaternion.Euler(0, yaw, 0);
+            float tilt = ps.Tilt * press; // 타자기: 앞으로 '탁' / 스페이스바: 옆으로 덜컹
+            cap.localRotation = ps.Tilt < 0 ? Quaternion.Euler(0, yaw, tilt) : Quaternion.Euler(tilt, yaw, 0);
 
             var m = capRenderer.sharedMaterial;
             var col = baseColor;
-            if (tierIndex == 10) // 오로라: 청록 → 파랑 → 보라 → 분홍 사이를 천천히 오감 (크리스탈·네온과 안 겹치게)
+            float t = Time.time;
+            Color Hue(float h, float s) { var c = Color.HSVToRGB(Mathf.Repeat(h, 1f), s, 1f); c.a = baseColor.a; return c; }
+            switch (skin.Anim)
             {
-                var hsv = Color.HSVToRGB(0.47f + 0.43f * (0.5f + 0.5f * Mathf.Sin(Time.time * 0.5f)), 0.6f, 1f);
-                col = new Color(hsv.r, hsv.g, hsv.b, baseColor.a);
-                m.SetColor("_Color", col);
+                case 1: col = Hue(0.47f + 0.43f * (0.5f + 0.5f * Mathf.Sin(t * 0.5f)), 0.6f); break; // 오로라
+                case 2: col = Hue(t * 0.25f, 0.5f); break;                                          // 홀로그램
+                case 3: col = Hue(t * 0.5f, 0.95f); break;                                          // RGB: 쨍한 색이 빙글빙글
+                case 4: // 글리치: 가끔 지지직 색이 튐
+                    if (Mathf.Repeat(t * 7.3f, 1f) < 0.12f) col = Hue(Mathf.Floor(t * 13f) * 0.37f, 0.9f);
+                    break;
+                case 5: col = Color.Lerp(baseColor, Hue(t * 0.12f, 0.35f), 0.6f); col.a = baseColor.a; break; // 파스텔
+                case 6: col = Color.Lerp(KeycapTier.Hex("#FF7A3C"), KeycapTier.Hex("#B23CFF"), 0.5f + 0.5f * Mathf.Sin(t * 0.7f)); col.a = baseColor.a; break; // 노을
+                case 7: col = Color.Lerp(baseColor, Color.white, 0.25f * Mathf.Max(0, Mathf.Sin(t * 2.2f))); break; // 금빛 반짝
+                case 8: col = Mathf.Repeat(t * 5f, 1f) < 0.5f ? Hue(t * 0.9f, 1f) : Hue(Mathf.Floor(t * 9f) * 0.29f, 1f); break; // 오류 무지개
             }
-            else if (tierIndex == 12) // 홀로그램: 보는 방향 따라 빛이 바뀌는 느낌으로 옅은 무지개가 빠르게 흐름
-            {
-                var hsv = Color.HSVToRGB(Mathf.Repeat(Time.time * 0.25f, 1f), 0.5f, 1f);
-                col = new Color(hsv.r, hsv.g, hsv.b, baseColor.a);
-                m.SetColor("_Color", col);
-            }
-            float pulse = 0.75f + 0.25f * Mathf.Sin(Time.time * 3f);
-            m.SetColor("_EmissionColor", col * (glow * pulse));
+            if (skin.Anim != 0) m.SetColor("_Color", col);
+            float pulse = 0.75f + 0.25f * Mathf.Sin(t * 3f);
+            float flash = ps.Flash * (flashT / 0.18f); // 게이밍·유리 등: 누르면 빛이 번쩍
+            m.SetColor("_EmissionColor", col * (glow * pulse + flash * (0.25f + glow)));
         }
 
         // ───────────────────────── 윗면 글자 ─────────────────────────

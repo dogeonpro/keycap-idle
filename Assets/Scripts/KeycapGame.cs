@@ -237,7 +237,7 @@ namespace KeycapIdle
             if (crit) gain *= Auras.CritMult;
             data.points += gain;
             data.totalTaps++;
-            PlaySwitch();
+            PlayTap();
             if (cap3d != null) cap3d.Press();
             Punch(crit ? 0.1f : 0.04f);
             if (crit) FloatText(keycapHolder.position, "크리티컬! +" + NumberFormat.Fmt(gain), Auras.ColorOf((int)AuraId.Ember), 70);
@@ -670,6 +670,30 @@ namespace KeycapIdle
 
         // ───────────────────────── 소리 ─────────────────────────
 
+        readonly AudioClip[][] kindTapClips = new AudioClip[CapKinds.Count][];
+        readonly AudioClip[] kindExtraClips = new AudioClip[CapKinds.Count];
+        readonly bool[] kindClipsMade = new bool[CapKinds.Count];
+        int kindTapCount;
+
+        /// <summary>키캡을 누를 때: 축 소리 + 키캡 종류 소리 (말랑은 '뽀용', 타자기는 '탁'… 가끔 '띵', '냥', '크앙').</summary>
+        void PlayTap()
+        {
+            int k = data.capKind;
+            if (!kindClipsMade[k])
+            {
+                kindClipsMade[k] = true;
+                kindTapClips[k] = SoundSynth.KindTap(k);
+                kindExtraClips[k] = SoundSynth.KindExtra(k);
+            }
+            sfx.pitch = UnityEngine.Random.Range(0.97f, 1.03f);
+            sfx.PlayOneShot(RandomSwitchClip(data.switchType), SoundSynth.SwitchVolume[k]);
+            var set = kindTapClips[k];
+            if (set != null) sfx.PlayOneShot(set[UnityEngine.Random.Range(0, set.Length)], 0.9f);
+            kindTapCount++;
+            int every = k == (int)CapKind.Type ? 12 : k == (int)CapKind.Cat ? 10 : 15;
+            if (kindExtraClips[k] != null && kindTapCount % every == 0) sfx.PlayOneShot(kindExtraClips[k], 0.8f);
+        }
+
         void PlaySwitch(int type = -1)
         {
             sfx.pitch = UnityEngine.Random.Range(0.97f, 1.03f);
@@ -1051,7 +1075,7 @@ namespace KeycapIdle
             }
             else keycap.Set(data.level);
             nameText.text = data.capKind == 0 ? KeycapData.FullName(data.level)
-                : $"+{data.level} {CapKinds.Names[data.capKind]} <size=46><color=#B8BEE8>({KeycapData.Tier(data.level).Name})</color></size>";
+                : $"+{data.level} {CapKinds.Names[data.capKind]} <size=46><color=#B8BEE8>({CapSkins.Name(data.capKind, data.level)})</color></size>";
         }
 
 
