@@ -120,6 +120,7 @@ namespace KeycapIdle
             if (hudTimer >= 0.1f) { hudTimer = 0; RefreshHud(); CheckAuraUnlocks(); }
             UpdatePointsText(dt);
             UpdateTutorial(dt);
+            UpdateAutoEnhance(dt);
             RefreshAttendBtn();
             if (!attendAutoShown && AttendReady && openPanel == null && !enhancing && challenge == null
                 && data.tutorialStep >= 2 && Time.timeSinceLevelLoad > 1.5f)
@@ -243,6 +244,43 @@ namespace KeycapIdle
             else FloatText(keycapHolder.position, "+" + NumberFormat.Fmt(gain), Color.white, 56);
             pointsPop = 1f;
             RefreshHud();
+        }
+
+        // ── 자동 강화: +15 이상에서 부서져 본 친구가 다시 올라갈 때 편하게 ──
+        // 부서짐은 +15부터만 생기니까 "부서진 적 있음" = "+15 이상에서 부서져 봄".
+        // 한 번에 +15로 가지 않고, TP가 모이는 대로 1단계씩 평소처럼 강화해요 (연출도 그대로).
+        UIButton autoEnhBtn;
+        bool autoEnhanceOn;
+        float autoEnhanceWait;
+
+        bool AutoEnhanceUnlocked => data.breakCount > 0;
+
+        void ToggleAutoEnhance()
+        {
+            if (!AutoEnhanceUnlocked || data.level >= KeycapData.BreakFromLevel) return;
+            autoEnhanceOn = !autoEnhanceOn;
+            autoEnhanceWait = 0.2f;
+            Toast(autoEnhanceOn ? $"자동 강화 시작!\nTP가 모이면 알아서 강화해요 (+{KeycapData.BreakFromLevel}에서 멈춰요)" : "자동 강화를 껐어요", 2f);
+            RefreshHud();
+        }
+
+        void UpdateAutoEnhance(float dt)
+        {
+            if (!autoEnhanceOn) return;
+            if (!AutoEnhanceUnlocked) { autoEnhanceOn = false; return; } // 초기화 등
+            if (data.level >= KeycapData.BreakFromLevel)
+            {
+                autoEnhanceOn = false;
+                Toast($"+{KeycapData.BreakFromLevel} 도착! 자동 강화 끝\n여기부터는 부서질 수 있으니 직접 강화해요", 3f);
+                RefreshHud();
+                return;
+            }
+            if (enhancing || openPanel != null || challenge != null) { autoEnhanceWait = 0.35f; return; }
+            autoEnhanceWait -= dt;
+            if (autoEnhanceWait > 0) return;
+            if (data.points < KeycapData.EnhanceCost(data.level)) return; // TP 모일 때까지 기다림 (키캡을 누르면 빨라져요)
+            autoEnhanceWait = 0.35f; // 결과를 볼 틈
+            OnEnhance();
         }
 
         void OnEnhance()
@@ -943,7 +981,10 @@ namespace KeycapIdle
             UI.Place(lubeBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(-255, -425), new Vector2(490, 110));
             shieldBtn = UI.Btn(root, "", Palette.Purple, 32, OpenStore);
             UI.Place(shieldBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(255, -425), new Vector2(490, 110));
-            foreach (var (btn, icon) in new[] { (lubeBtn, "lube"), (shieldBtn, "tape") })
+            // 자동 강화 (+15 이상에서 부서져 본 친구만): 보호 테이프 자리에 나와요 (테이프는 +15부터, 자동 강화는 +15 아래에서만)
+            autoEnhBtn = UI.Btn(root, "", KeycapTier.Hex("#2F9A8A"), 32, ToggleAutoEnhance);
+            UI.Place(autoEnhBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(255, -425), new Vector2(490, 110));
+            foreach (var (btn, icon) in new[] { (lubeBtn, "lube"), (shieldBtn, "tape"), (autoEnhBtn, "hammer") })
             {
                 var ic = IconImage(btn.Image.transform, icon);
                 UI.Place(ic.rectTransform, new Vector2(0, 0.5f), new Vector2(8, 0), new Vector2(100, 100));
@@ -1095,6 +1136,17 @@ namespace KeycapIdle
             shieldBtn.Label.text = data.shield ? "보호 테이프 붙임\n<size=26>다음 강화 파괴 방지</size>"
                 : $"보호 테이프\n<size=28>{NumberFormat.Fmt(KeycapData.TapeCost(lv))} TP 또는 광고</size>";
             shieldBtn.Image.color = data.shield ? Palette.Disabled : Palette.Purple;
+
+            bool showAuto = AutoEnhanceUnlocked && lv < KeycapData.BreakFromLevel && !data.shield;
+            autoEnhBtn.Image.gameObject.SetActive(showAuto);
+            if (showAuto)
+            {
+                bool waiting = autoEnhanceOn && !enhancing && data.points < cost;
+                autoEnhBtn.Label.text = !autoEnhanceOn ? $"자동 강화 켜기\n<size=26>+{KeycapData.BreakFromLevel}까지 알아서 강화</size>"
+                    : waiting ? "자동 강화 중 (끄기)\n<size=26><color=#FFE066>TP 모으는 중...</color></size>"
+                    : $"자동 강화 중 (끄기)\n<size=26>+{KeycapData.BreakFromLevel}에서 멈춰요</size>";
+                autoEnhBtn.Image.color = autoEnhanceOn ? KeycapTier.Hex("#3CC4A8") : KeycapTier.Hex("#2F9A8A");
+            }
 
             ResetChallengeDay();
             int left = ChallengeLeft;
