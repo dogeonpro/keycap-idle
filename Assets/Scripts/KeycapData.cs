@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using UnityEngine;
 
 namespace KeycapIdle
@@ -263,6 +264,15 @@ namespace KeycapIdle
         public int attendDay;        // 마지막으로 출석 선물을 받은 날 (0001-01-01부터 며칠째, 0 = 아직)
         public int attendCount;      // 지금까지 받은 출석 선물 수 (7일마다 한 바퀴)
         public int attendAdDay;      // 광고 보고 출석 선물을 한 번 더 받은 날
+
+        // 키캡 트리 (CapKinds.cs)
+        public int capKind;          // 지금 끼고 있는 키캡 종류 (level 은 이 키캡의 단계)
+        public int[] capLevel;       // 키캡별 단계 (끼고 있지 않은 키캡의 단계를 보관)
+        public int[] capBest;        // 키캡별 최고 단계 (마스터 판단)
+        public bool[] capOpen;       // 열렸다고 알려 준 키캡
+        public bool[] capMasterShown;// 마스터했다고 알려 준 키캡
+        public int failStreak;       // 지금 연속 실패 수
+        public int maxFailStreak;    // 가장 많이 연속 실패한 수 (글리치 키캡)
         public int tutorialStep;     // 처음 안내 단계 (99 = 끝)
         public int switchType;
         public bool[] ownedSwitch;
@@ -285,6 +295,14 @@ namespace KeycapIdle
             var d = new SaveData { points = 30 };
             d.Normalize();
             return d;
+        }
+
+        static T[] Resize<T>(T[] a, int n)
+        {
+            if (a != null && a.Length == n) return a;
+            var b = new T[n];
+            if (a != null) Array.Copy(a, b, Math.Min(a.Length, n));
+            return b;
         }
 
         public void Normalize()
@@ -318,6 +336,27 @@ namespace KeycapIdle
             }
             for (int i = 0; i < Auras.Count; i++) auraLevel[i] = Mathf.Clamp(auraLevel[i], 0, Auras.MaxLevel);
             auraLevel[(int)AuraId.Halo] = Math.Max(1, auraLevel[(int)AuraId.Halo]); // 후광은 처음부터 가지고 있음
+
+            // 키캡 트리: 예전 저장은 지금 키캡 = 기본 키캡, 최고 기록 = 기본 키캡 최고 기록
+            bool oldSave = capBest == null || capBest.Length == 0;
+            capLevel = Resize(capLevel, CapKinds.Count);
+            capBest = Resize(capBest, CapKinds.Count);
+            capOpen = Resize(capOpen, CapKinds.Count);
+            capMasterShown = Resize(capMasterShown, CapKinds.Count);
+            if (oldSave) capBest[0] = bestLevel;
+            for (int k = 0; k < CapKinds.Count; k++)
+            {
+                capLevel[k] = Mathf.Clamp(capLevel[k], 0, KeycapData.MaxLevel);
+                capBest[k] = Mathf.Clamp(capBest[k], 0, KeycapData.MaxLevel);
+            }
+            capOpen[0] = true;
+            if (capKind < 0 || capKind >= CapKinds.Count || !capOpen[capKind]) capKind = 0;
+            capBest[capKind] = Math.Max(capBest[capKind], level);
+            bestLevel = Math.Max(bestLevel, capBest.Max());
+            if (oldSave)
+                for (int k = 0; k < CapKinds.Count; k++) capMasterShown[k] = CapKinds.Mastered(this, k); // 예전 기록은 조용히 마스터 처리
+            failStreak = Math.Max(0, failStreak);
+            maxFailStreak = Math.Max(maxFailStreak, failStreak);
             if (auraShown < -1 || auraShown >= Auras.Count || (auraShown >= 0 && auraLevel[auraShown] <= 0)) auraShown = 0;
         }
     }

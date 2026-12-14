@@ -248,7 +248,7 @@ namespace KeycapIdle
             capRenderer.shadowCastingMode = glassy
                 ? UnityEngine.Rendering.ShadowCastingMode.Off
                 : UnityEngine.Rendering.ShadowCastingMode.On;
-            baseColor = tier.Top;
+            baseColor = CapKinds.Tinted(kind, tier.Top); // 히든 키캡은 고유 색을 섞어요
             baseColor.a = look.Alpha;
             m.SetColor("_Color", baseColor);
             m.SetFloat("_Metallic", look.Metallic);
@@ -258,8 +258,23 @@ namespace KeycapIdle
             if (!glassy) ApplySurface(m, tierIndex);
             glow = look.Glow;
 
-            RenderLegend(tier.Name);
+            RenderLegend(CapKinds.Legends[kind] ?? tier.Name);
 
+        }
+
+        int kind;
+        readonly Mesh[] kindMeshes = new Mesh[CapKinds.Count];
+
+        /// <summary>키캡 종류에 따라 모양을 바꿔요 (모양 = 종류, 색·재질 = 강화 단계). 다음 Set 때 색·글자도 반영.</summary>
+        public void SetKind(int k)
+        {
+            if (k < 0 || k >= CapKinds.Count) k = 0;
+            kind = k;
+            var s = CapKinds.Shapes[k];
+            if (kindMeshes[k] == null)
+                kindMeshes[k] = MakeCapMesh(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], true);
+            cap.GetComponent<MeshFilter>().sharedMesh = kindMeshes[k];
+            cap.localScale = Vector3.one * s[10];
         }
 
         /// <summary>스위치 종류에 따라 십자 축 색이 바뀜 (적축/갈축/청축).</summary>

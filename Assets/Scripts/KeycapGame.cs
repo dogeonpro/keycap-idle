@@ -16,7 +16,7 @@ namespace KeycapIdle
     public class KeycapGame : MonoBehaviour
     {
         public const string SaveKey = "keycap_enhance_save_v2";
-        double OfflineCapSeconds => 60 * 60 + Auras.OfflineBonusSeconds(data); // 오프라인 보상 최대 1시간 (+후광 오라)
+        double OfflineCapSeconds => 60 * 60 + Auras.OfflineBonusSeconds(data) + CapKinds.OfflineBonusSeconds(data); // 오프라인 보상 최대 1시간 (+후광 오라)
         const float BoostSeconds = 60f;
         const int SellConfirmFromLevel = 5;
 
@@ -117,7 +117,7 @@ namespace KeycapIdle
             if (saveTimer >= 5f) { saveTimer = 0; Save(); }
 
             hudTimer += dt;
-            if (hudTimer >= 0.1f) { hudTimer = 0; RefreshHud(); CheckAuraUnlocks(); }
+            if (hudTimer >= 0.1f) { hudTimer = 0; RefreshHud(); CheckAuraUnlocks(); CheckKeycapUnlocks(); }
             UpdatePointsText(dt);
             UpdateTutorial(dt);
             UpdateAutoEnhance(dt);
@@ -208,11 +208,11 @@ namespace KeycapIdle
         // ───────────────────────── 경제 ─────────────────────────
 
         double BoostMult => boostLeft > 0 ? 2 : 1;
-        double TapGain => KeycapData.TapValue(data.level) * BoostMult * Auras.TapMult(data) * Auras.AllMult(data);
+        double TapGain => KeycapData.TapValue(data.level) * BoostMult * Auras.TapMult(data) * Auras.AllMult(data) * CapKinds.TapMult(data) * CapKinds.AllMult(data);
 
         double AutoRate(bool withBoost = true)
         {
-            double r = KeycapData.AutoIncome(data.autoLevel) * Auras.AutoMult(data) * Auras.AllMult(data); // 오라 보너스
+            double r = KeycapData.AutoIncome(data.autoLevel) * Auras.AutoMult(data) * Auras.AllMult(data) * CapKinds.AutoMult(data) * CapKinds.AllMult(data); // 오라·키캡 보너스
             if (withBoost && IsActive(data.overclockUntil)) r *= 2; // 오버클럭 칩
             return withBoost ? r * BoostMult : r;
         }
@@ -318,7 +318,7 @@ namespace KeycapIdle
 
             int from = data.level;
             bool guaranteed = data.gauge >= 100f;
-            var result = Roll(from, data.gauge, data.lube);
+            var result = Roll(from, data.gauge, data.lube, CapKinds.BreakMult(data));
             bool shieldUsed = false, repaired = false;
             if (result == EnhanceResult.Break && data.shield)
             {
@@ -328,11 +328,13 @@ namespace KeycapIdle
             if (result != EnhanceResult.Success)
             {
                 data.failCount++;
-                double refund = Math.Floor(KeycapData.EnhanceCost(from) * Auras.RefundRate(data)); // 그림자 오라
+                data.failStreak++;
+                data.maxFailStreak = Math.Max(data.maxFailStreak, data.failStreak);
+                double refund = Math.Floor(KeycapData.EnhanceCost(from) * (Auras.RefundRate(data) + CapKinds.RefundAdd(data))); // 그림자 오라 + 글리치 키캡
                 if (refund >= 1)
                 {
                     data.points += refund;
-                    FloatText(keycapHolder.position, $"그림자 오라 +{NumberFormat.Fmt(refund)} TP", Auras.ColorOf((int)AuraId.Shadow), 44);
+                    FloatText(keycapHolder.position, $"돌려받기 +{NumberFormat.Fmt(refund)} TP", Auras.ColorOf((int)AuraId.Shadow), 44);
                 }
             }
             data.lube = false; // 윤활유는 결과와 상관없이 1번 쓰면 끝
@@ -343,6 +345,8 @@ namespace KeycapIdle
             {
                 case EnhanceResult.Success:
                     data.level++;
+                    data.failStreak = 0;
+                    data.capBest[data.capKind] = Math.Max(data.capBest[data.capKind], data.level);
                     if (KeycapData.SuccessChance(from) < 1f) data.gauge = 0; // 원래 100%인 단계에선 게이지를 아껴 둠
                     Play(successClip);
                     Punch(-0.18f);
@@ -353,7 +357,7 @@ namespace KeycapIdle
                     CheckRecord(from);
                     break;
                 case EnhanceResult.Keep:
-                    data.gauge = Mathf.Min(100f, data.gauge + KeycapData.GaugeFillPerFail(from) * Auras.GaugeMult(data));
+                    data.gauge = Mathf.Min(100f, data.gauge + KeycapData.GaugeFillPerFail(from) * Auras.GaugeMult(data) * CapKinds.GaugeMult(data));
                     Play(errorClip);
                     if (shieldUsed)
                     {
@@ -395,10 +399,10 @@ namespace KeycapIdle
             if (result == EnhanceResult.Break && !repaired) OfferRevive(from);
         }
 
-        static EnhanceResult Roll(int level, float gauge, bool lube)
+        static EnhanceResult Roll(int level, float gauge, bool lube, float breakMult)
         {
             if (UnityEngine.Random.value < KeycapData.EffectiveChance(level, gauge, lube)) return EnhanceResult.Success;
-            if (UnityEngine.Random.value < KeycapData.BreakChanceOnFail(level)) return EnhanceResult.Break;
+            if (UnityEngine.Random.value < KeycapData.BreakChanceOnFail(level) * breakMult) return EnhanceResult.Break;
             return EnhanceResult.Keep;
         }
 
@@ -409,7 +413,7 @@ namespace KeycapIdle
             data.bestLevel = data.level;
             if (KeycapData.TierIndex(data.level) > oldTier)
             {
-                double bonus = Math.Ceiling(KeycapData.SellPrice(data.level) * 0.3);
+                double bonus = Math.Ceiling(SellValue(data.level) * 0.3);
                 data.points += bonus;
                 Play(discoverClip);
                 Toast($"도감 등록! {KeycapData.Tier(data.level).Name} 키캡\n보너스 +{NumberFormat.Fmt(bonus)} TP", 3f);
@@ -426,7 +430,7 @@ namespace KeycapIdle
 
         void DoSell()
         {
-            double price = KeycapData.SellPrice(data.level);
+            double price = SellValue(data.level);
             int sold = data.level;
             data.points += price;
             data.level = 0;
@@ -1004,9 +1008,9 @@ namespace KeycapIdle
             sellBtn.Label.resizeTextForBestFit = false;
             sellBtn.Label.verticalOverflow = VerticalWrapMode.Overflow;
 
-            string[] labels = { "상점", "자동\n타건기", "오라", "스위치", "도감", "타건\n챌린지" };
+            string[] labels = { "상점", "자동\n타건기", "오라", "스위치", "키캡", "타건\n챌린지" };
             Color[] colors = { KeycapTier.Hex("#E0A526"), Palette.Blue, KeycapTier.Hex("#C04FD8"), Palette.Purple, Palette.Pink, Palette.Green };
-            UnityEngine.Events.UnityAction[] actions = { OpenStore, OpenShop, OpenAuras, OpenSwitches, OpenCollection, OpenChallenge };
+            UnityEngine.Events.UnityAction[] actions = { OpenStore, OpenShop, OpenAuras, OpenSwitches, OpenKeycapTree, OpenChallenge };
             for (int i = 0; i < labels.Length; i++)
             {
                 var b = UI.Btn(root, labels[i], colors[i], 34, actions[i]);
@@ -1015,6 +1019,7 @@ namespace KeycapIdle
                 if (i == labels.Length - 1) challengeBtn = b;
                 if (i == 2) auraBtn = b;
                 if (i == 1) autoBtn = b;
+                if (i == 4) keycapBtn = b;
             }
         }
 
@@ -1039,12 +1044,14 @@ namespace KeycapIdle
         {
             if (cap3d != null)
             {
+                cap3d.SetKind(data.capKind);
                 cap3d.Set(data.level);
                 cap3d.SetSwitch((SwitchType)data.switchType);
                 cap3d.SetAura(data.auraShown, data.auraShown >= 0 ? data.auraLevel[data.auraShown] : 0);
             }
             else keycap.Set(data.level);
-            nameText.text = KeycapData.FullName(data.level);
+            nameText.text = data.capKind == 0 ? KeycapData.FullName(data.level)
+                : $"+{data.level} {CapKinds.Names[data.capKind]} <size=46><color=#B8BEE8>({KeycapData.Tier(data.level).Name})</color></size>";
         }
 
 
@@ -1095,19 +1102,19 @@ namespace KeycapIdle
                 successText.text = $"성공 확률 {NumberFormat.Percent(chance)} <size=30><color=#B8BEE8>(기본 {NumberFormat.Percent(baseChance)})</color></size>";
             else successText.text = $"성공 확률 {NumberFormat.Percent(chance)}";
 
-            float brk = KeycapData.BreakChanceTotal(lv, data.gauge, data.lube);
+            float brk = KeycapData.BreakChanceTotal(lv, data.gauge, data.lube) * CapKinds.BreakMult(data);
             if (max) breakText.text = "더 이상 강화할 수 없어요";
             else if (chance >= 1f && lv >= KeycapData.BreakFromLevel) breakText.text = "<color=#FFE066>이번엔 무조건 성공해요!</color>";
             else if (brk <= 0) breakText.text = $"실패해도 안 부서져요 (+{KeycapData.BreakFromLevel}부터 위험!)";
             else if (data.shield) breakText.text = $"<color=#C9A8FF>파괴 확률 {NumberFormat.Percent(brk)} → 보호 테이프가 막아줘요</color>";
             else if (data.repairKit) breakText.text = $"<color=#FF8A8A>파괴 확률 {NumberFormat.Percent(brk)} → 수리 키트가 있어요</color>";
             else breakText.text = $"<color=#FF7BA8>파괴 확률 {NumberFormat.Percent(brk)}</color>";
-            sellText.text = $"판매가\n{NumberFormat.Fmt(KeycapData.SellPrice(lv))} TP";
+            sellText.text = $"판매가\n{NumberFormat.Fmt(SellValue(lv))} TP";
 
             double cost = KeycapData.EnhanceCost(lv);
             enhanceBtn.Label.text = max ? "최고 단계!" : $"강화하기\n<size=40>{NumberFormat.Fmt(cost)} TP</size>";
             enhanceBtn.Image.color = (!max && !enhancing && data.points >= cost) ? Palette.Orange : Palette.Disabled;
-            sellBtn.Label.text = $"판매하기\n<size=36>+{NumberFormat.Fmt(KeycapData.SellPrice(lv))}</size>";
+            sellBtn.Label.text = $"판매하기\n<size=36>+{NumberFormat.Fmt(SellValue(lv))}</size>";
             sellBtn.Image.color = enhancing ? Palette.Disabled : Palette.Green;
 
             // 장인 게이지
@@ -1154,6 +1161,7 @@ namespace KeycapIdle
                 : !data.challengeAdUsed ? "챌린지\n<size=26>광고 +1</size>" : "챌린지\n<size=26>내일 또!</size>";
             challengeBtn.Image.color = left > 0 ? Palette.Green : !data.challengeAdUsed ? KeycapTier.Hex("#2F9A62") : Palette.Disabled;
             auraBtn.Label.text = auraNew ? "오라\n<size=24><color=#FFE066>NEW!</color></size>" : "오라";
+            keycapBtn.Label.text = keycapNew ? "키캡\n<size=24><color=#FFE066>NEW!</color></size>" : "키캡";
 
         }
 
@@ -1319,7 +1327,7 @@ namespace KeycapIdle
         void OpenShop()
         {
             var win = OpenPanel("자동 타건기", 620);
-            double auraAuto = Auras.AutoMult(data) * Auras.AllMult(data); // 오라 보너스 포함해서 보여줘요
+            double auraAuto = Auras.AutoMult(data) * Auras.AllMult(data) * CapKinds.AutoMult(data) * CapKinds.AllMult(data); // 오라·키캡 보너스 포함해서 보여줘요
             bool max = data.autoLevel >= KeycapData.MaxAutoLevel;
             string desc = max ? "최고 레벨이에요!"
                 : $"1초에 {NumberFormat.Rate(KeycapData.AutoIncome(data.autoLevel) * auraAuto)} TP → <color=#FFE066>{NumberFormat.Rate(KeycapData.AutoIncome(data.autoLevel + 1) * auraAuto)} TP</color>\n(꺼 둔 동안에도 최대 {OfflineCapText} 모아요)";
@@ -1400,6 +1408,181 @@ namespace KeycapIdle
             UI.BestFit(stats, 18);
         }
 
+
+        // ───────────────────────── 키캡 트리 ─────────────────────────
+        // 위 키캡을 마스터해야 아래 키캡이 열려요. 키캡마다 단계를 따로 가지고, 바꿔 끼울 수 있어요.
+
+        UIButton keycapBtn;
+        bool keycapNew;
+        int capSel = -1;
+
+        /// <summary>판매가 (레트로·스페이스바 키캡 보너스 포함).</summary>
+        double SellValue(int lv) => Math.Ceiling(KeycapData.SellPrice(lv) * CapKinds.SellMult(data));
+
+        /// <summary>마스터·새 키캡 알림 (한 번에 하나씩).</summary>
+        void CheckKeycapUnlocks()
+        {
+            if (data == null || data.capBest == null || toastTimer > 0.4f) return;
+            for (int k = 0; k < CapKinds.TreeCount; k++)
+            {
+                if (data.capMasterShown[k] || !CapKinds.Mastered(data, k)) continue;
+                data.capMasterShown[k] = true;
+                keycapNew = true;
+                Play(discoverClip);
+                Toast($"<color=#FFE066>{CapKinds.FullName(k)} 마스터!</color>\n<size=30>모든 TP +{Mathf.RoundToInt(CapKinds.MasterBonus * 100)}% (영구)</size>", 3.5f);
+                Save(); RefreshHud();
+                return;
+            }
+            for (int k = 0; k < CapKinds.Count; k++)
+            {
+                if (data.capOpen[k] || !CapKinds.Earned(data, k)) continue;
+                data.capOpen[k] = true;
+                keycapNew = true;
+                capSel = k;
+                Play(discoverClip);
+                Toast(CapKinds.IsHidden(k)
+                    ? $"히든 키캡 발견! <color=#FFE066>{CapKinds.FullName(k)}</color>\n<size=30>키캡 버튼에서 끼워 보세요</size>"
+                    : $"새 키캡이 열렸어요! <color=#FFE066>{CapKinds.FullName(k)}</color>\n<size=30>키캡 버튼에서 끼워 보세요</size>", 3.5f);
+                Save(); RefreshHud();
+                return;
+            }
+        }
+
+        void SwitchKeycap(int k)
+        {
+            if (!data.capOpen[k] || k == data.capKind) return;
+            if (enhancing) { Toast("강화가 끝나면 바꿀 수 있어요"); return; }
+            autoEnhanceOn = false;
+            data.capLevel[data.capKind] = data.level;
+            data.capKind = k;
+            data.level = data.capLevel[k];
+            Play(coinClip);
+            Toast($"{CapKinds.FullName(k)}로 바꿨어요!\n<size=30>{CapKinds.Traits[k]}</size>", 2.5f);
+            RefreshKeycap(); RefreshHud(); Save();
+            OpenKeycapTree();
+        }
+
+        void OpenKeycapTree()
+        {
+            if (challenge != null) return;
+            keycapNew = false;
+            if (capSel < 0) capSel = data.capKind;
+            var win = OpenPanel("키캡 트리", 1740);
+
+            int mastered = CapKinds.MasteredCount(data);
+            var info = UI.Label(win, $"마스터 {mastered} / {CapKinds.TreeCount}  ·  모든 TP +{Mathf.RoundToInt(CapKinds.MasterBonus * 100 * mastered)}%", 34, Palette.Yellow, TextAnchor.MiddleLeft);
+            UI.Place(info.rectTransform, new Vector2(0, 1), new Vector2(45, -112), new Vector2(600, 60));
+            var book = UI.Btn(win, "단계 도감", Palette.Purple, 30, OpenCollection);
+            UI.Place(book.Image.rectTransform, new Vector2(1, 1), new Vector2(-40, -112), new Vector2(220, 64));
+
+            // 트리 (위 → 아래). 칸 크기 190 x 210
+            Vector2[] pos =
+            {
+                new Vector2(0, -180),
+                new Vector2(-300, -405), new Vector2(0, -405), new Vector2(300, -405),
+                new Vector2(-150, -630),
+                new Vector2(0, -855),
+            };
+            Color lineCol = KeycapTier.Hex("#5A5F9A");
+            void Line(float x1, float y1, float x2, float y2)
+            {
+                var l = UI.Img(win, lineCol, false).rectTransform;
+                UI.Place(l, new Vector2(0.5f, 1), new Vector2(Mathf.Min(x1, x2) - 3, Mathf.Max(y1, y2) + 3), new Vector2(Mathf.Abs(x2 - x1) + 6, Mathf.Abs(y2 - y1) + 6));
+                l.pivot = new Vector2(0, 1);
+                l.anchoredPosition = new Vector2(Mathf.Min(x1, x2) - 3, Mathf.Max(y1, y2) + 3);
+                l.GetComponent<Image>().raycastTarget = false;
+            }
+            // 연결선: 칸 아래(-210) → 가운데 높이 → 다음 칸 위
+            Line(0, -390, 0, -397); Line(-300, -397, 300, -397); Line(-300, -397, -300, -405); Line(0, -397, 0, -405); Line(300, -397, 300, -405);
+            Line(-300, -615, -300, -622); Line(0, -615, 0, -622); Line(-300, -622, 0, -622); Line(-150, -622, -150, -630);
+            Line(-150, -840, -150, -847); Line(300, -615, 300, -847); Line(-150, -847, 300, -847); Line(0, -847, 0, -855);
+            for (int k = 0; k < CapKinds.TreeCount; k++) CapTile(win, k, pos[k], new Vector2(190, 210));
+
+            // 히든 키캡
+            var hid = UI.Label(win, "히든 키캡", 32, Palette.SubText, TextAnchor.MiddleLeft);
+            UI.Place(hid.rectTransform, new Vector2(0.5f, 1), new Vector2(-440, -1080), new Vector2(300, 46));
+            hid.rectTransform.pivot = new Vector2(0, 0.5f);
+            hid.rectTransform.anchoredPosition = new Vector2(-440, -1080);
+            for (int i = 0; i < CapKinds.Count - CapKinds.TreeCount; i++)
+                CapTile(win, CapKinds.TreeCount + i, new Vector2(-370 + i * 148, -1105), new Vector2(136, 150));
+
+            BuildCapDetail(win);
+        }
+
+        void CapTile(RectTransform win, int k, Vector2 pos, Vector2 size)
+        {
+            bool open = data.capOpen[k], hidden = CapKinds.IsHidden(k), small = size.x < 150;
+            bool mastered = CapKinds.Mastered(data, k), on = k == data.capKind, sel = k == capSel;
+            Color bg = sel ? KeycapTier.Hex("#6A4FB0") : open ? Palette.Row : Palette.Socket;
+            var tile = UI.Btn(win, "", bg, 24, () => { capSel = k; OpenKeycapTree(); });
+            UI.Place(tile.Image.rectTransform, new Vector2(0.5f, 1), pos, size);
+            if (sel) UI.AddOutline(tile.Image, 4f);
+            if (mastered)
+            {
+                var ol = tile.Image.gameObject.AddComponent<Outline>();
+                ol.effectColor = Palette.Yellow; ol.effectDistance = new Vector2(4, -4);
+            }
+            float icon = small ? 92 : 120;
+            if (open || !hidden)
+            {
+                var ic = IconImage(tile.Image.transform, CapKinds.IconName(k));
+                UI.Place(ic.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -8), new Vector2(icon, icon));
+                if (!open) ic.color = new Color(0.25f, 0.25f, 0.3f, 1f); // 잠긴 트리 키캡은 그림자만
+            }
+            else
+            {
+                var q = UI.Label(tile.Image.transform, "?", 64, Palette.SubText);
+                UI.Place(q.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -8), new Vector2(icon, icon));
+            }
+            string name = open || !hidden ? CapKinds.Names[k] : "";
+            var nm = UI.Label(tile.Image.transform, name, small ? 22 : 28, Color.white);
+            UI.Place(nm.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -icon - 10), new Vector2(size.x - 10, 34));
+            UI.BestFit(nm, 14);
+            string st = !open ? "잠김" : on ? "<color=#5FE0A0>사용 중</color>"
+                : hidden ? $"+{data.capBest[k]}" : mastered ? "<color=#FFE066>마스터!</color>" : $"+{data.capBest[k]} / +{CapKinds.MasterLevel[k]}";
+            if (open && on && !hidden && !mastered) st = $"<color=#5FE0A0>사용 중</color> +{data.capBest[k]}/{CapKinds.MasterLevel[k]}";
+            var sl = UI.Label(tile.Image.transform, st, small ? 20 : 24, Palette.SubText);
+            UI.Place(sl.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 6), new Vector2(size.x - 8, 32));
+            UI.BestFit(sl, 12);
+        }
+
+        void BuildCapDetail(RectTransform win)
+        {
+            int k = Mathf.Clamp(capSel, 0, CapKinds.Count - 1);
+            bool open = data.capOpen[k], hidden = CapKinds.IsHidden(k);
+            var box = UI.Img(win, Palette.Plate).rectTransform;
+            UI.Place(box, new Vector2(0.5f, 1), new Vector2(0, -1272), new Vector2(880, 270));
+
+            string title = open || !hidden ? CapKinds.FullName(k) : "??? 히든 키캡";
+            var t = UI.Label(box, title, 38, Palette.Yellow, TextAnchor.MiddleLeft);
+            UI.Place(t.rectTransform, new Vector2(0, 1), new Vector2(30, -14), new Vector2(560, 52));
+            t.rectTransform.pivot = new Vector2(0, 1); t.rectTransform.anchoredPosition = new Vector2(30, -14);
+
+            string body;
+            if (open)
+            {
+                body = $"특징: {CapKinds.Traits[k]}\n";
+                body += hidden ? $"최고 +{data.capBest[k]}"
+                    : CapKinds.Mastered(data, k) ? $"<color=#FFE066>마스터 완료</color> (최고 +{data.capBest[k]})  ·  모든 TP +5%"
+                    : $"마스터: +{CapKinds.MasterLevel[k]} 도착 (지금 최고 +{data.capBest[k]})  →  모든 TP +5%";
+            }
+            else if (hidden)
+            {
+                var (now, goal) = CapKinds.Progress(data, k);
+                body = $"조건: {CapKinds.Condition(k)}  ({NumberFormat.Fmt(Math.Min(now, goal))} / {NumberFormat.Fmt(goal)})\n특징: ???";
+            }
+            else body = $"여는 조건: {CapKinds.Condition(k)}\n특징: {CapKinds.Traits[k]}";
+            var b = UI.Label(box, body, 30, Color.white, TextAnchor.UpperLeft, FontStyle.Normal);
+            UI.Place(b.rectTransform, new Vector2(0, 1), new Vector2(30, -74), new Vector2(820, 100));
+            b.rectTransform.pivot = new Vector2(0, 1); b.rectTransform.anchoredPosition = new Vector2(30, -74);
+            UI.BestFit(b, 18);
+
+            UIButton btn;
+            if (!open) btn = UI.Btn(box, "잠겨 있어요", Palette.Disabled, 36, () => Toast(hidden ? "조건을 깨면 나타나요!" : "위 키캡을 먼저 마스터하세요!"));
+            else if (k == data.capKind) btn = UI.Btn(box, "사용 중", Palette.Disabled, 36, () => Toast("지금 끼고 있는 키캡이에요"));
+            else btn = UI.Btn(box, $"이 키캡 끼기  <size=26>(+{data.capLevel[k]})</size>", Palette.Green, 36, () => SwitchKeycap(k));
+            UI.Place(btn.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 16), new Vector2(520, 84));
+        }
 
         // ───────────────────────── 7일 출석 선물 ─────────────────────────
         // 하루 1번, 광고 없이 받아요 (받은 뒤 광고 보면 한 번 더). 빠진 날이 있어도 끊기지 않고 이어져요.
@@ -1890,7 +2073,7 @@ namespace KeycapIdle
 
         /// <summary>챌린지 보상 (물결 오라 + 황금 왕관 오라 보너스 포함).</summary>
         double ChallengeReward(int score) =>
-            Math.Ceiling(KeycapData.ChallengeReward(score, data.bestLevel) * Auras.ChallengeMult(data) * Auras.AllMult(data));
+            Math.Ceiling(KeycapData.ChallengeReward(score, data.bestLevel) * Auras.ChallengeMult(data) * Auras.AllMult(data) * CapKinds.ChallengeMult(data) * CapKinds.AllMult(data));
 
         void OnChallengeFinished(int score)
         {
@@ -1935,7 +2118,7 @@ namespace KeycapIdle
 
         void ShowSellConfirm()
         {
-            double price = KeycapData.SellPrice(data.level);
+            double price = SellValue(data.level);
             var win = OpenPanel("정말 팔까요?", 640, false);
             var msg = UI.Label(win, $"{KeycapData.FullName(data.level)}을(를)\n<color=#FFE066>{NumberFormat.Fmt(price)} TP</color>에 팔아요.\n팔면 +0 키캡부터 다시 시작해요.", 42, Color.white);
             UI.Place(msg.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -140), new Vector2(860, 240));
