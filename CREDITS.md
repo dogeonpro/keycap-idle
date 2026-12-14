@@ -11,4 +11,14 @@
 - 게임 안 표기: "스위치" 창 아래쪽
 
 ## 그 밖의 소리·그래픽
-- 나머지 효과음, 3D 키캡, 효과(후광·불티·번개 등)는 모두 코드로 직접 만들었어요.
+- 나머지 효과음, 3D 키캡 모양, 효과(후광·불티·번개 등)는 코드로 직접 만들었어요.
+
+## 조명 (HDRI)
+- **Studio Small 03** — Poly Haven (https://polyhaven.com/a/studio_small_03), 촬영: Greg Zaal
+- 라이선스: CC0 (출처 표기 의무 없음)
+- 파일 위치: `Assets/Resources/Surfaces/StudioHDRI.hdr` (1K)
+
+## 재질 사진 (PBR 텍스처)
+- **Wood051**, **Metal009**, **Plastic013A** — ambientCG (https://ambientcg.com)
+- 라이선스: CC0 (출처 표기 의무 없음)
+- 파일 위치: `Assets/Resources/Surfaces/` (색, 요철, 거칠기 각 1K)

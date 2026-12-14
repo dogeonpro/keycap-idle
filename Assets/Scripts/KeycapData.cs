@@ -74,7 +74,7 @@ namespace KeycapIdle
             new Look(0.9f, 0.75f, 1f,    0.03f), // 황동
             new Look(0.1f, 0.97f, 0.72f, 0.2f),  // 크리스탈
             new Look(0f,   0.85f, 0.85f, 0.35f), // 오로라 (색이 변함)
-            new Look(1f,   0.85f, 1f,    0.3f),  // 전설의 아티산
+            new Look(0.8f, 0.85f, 1f,    0.3f),  // 전설의 아티산
         };
 
         public static Look LookOf(int level) => Looks[TierIndex(level)];

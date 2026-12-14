@@ -38,6 +38,48 @@ namespace KeycapIdle
         Text legendText;
         float pressT, spinT, glow, shake;
         KeycapFX fx;
+        KeycapBloom bloom;
+        Texture2D[] surf; // 플라스틱/나무/금속 × (색, 요철, 거칠기)
+
+        /// <summary>
+        /// 키캡 단계별 재질 사진: 어떤 사진(0 플라스틱, 1 나무, 2 금속), 크기, 무늬 색 양, 요철 세기, 거칠기 차이.
+        /// 젤리·레진·크리스탈·오로라(반투명)는 사진 없이 유리 재질.
+        /// </summary>
+        static readonly float[,] SurfaceByTier =
+        {
+            //  종류  크기  색    요철  거칠기
+            { 0, 2.5f, 0.6f, 0.55f, 0.5f },  // 플라스틱
+            { 0, 3.0f, 0.3f, 0.25f, 0.3f },  // ABS (매끈)
+            { 0, 4.0f, 0.8f, 1.10f, 0.8f },  // PBT (오돌토돌)
+            { 0, 3.0f, 0.4f, 0.35f, 0.4f },  // 더블샷
+            { -1, 0, 0, 0, 0 },              // 젤리
+            { -1, 0, 0, 0, 0 },              // 레진
+            { 1, 1.9f, 1.0f, 0.45f, 0.7f },  // 우드
+            { 2, 1.6f, 0.12f, 0.35f, 0.6f }, // 알루미늄 (헤어라인)
+            { 2, 1.6f, 0.12f, 0.3f, 0.5f },  // 황동
+            { -1, 0, 0, 0, 0 },              // 크리스탈
+            { -1, 0, 0, 0, 0 },              // 오로라
+            { 2, 1.8f, 0.15f, 0.25f, 0.3f }, // 전설의 아티산 (광택 금)
+        };
+
+        void ApplySurface(Material m, int tier)
+        {
+            int kind = (int)SurfaceByTier[tier, 0];
+            bool ok = kind >= 0 && surf != null && surf[kind * 3] != null && surf[kind * 3 + 1] != null && surf[kind * 3 + 2] != null;
+            if (!ok)
+            {
+                m.SetFloat("_AlbedoAmount", 0); m.SetFloat("_NormalStrength", 0); m.SetFloat("_RoughAmount", 0);
+                return;
+            }
+            m.SetTexture("_DetailAlbedo", surf[kind * 3]);
+            m.SetTexture("_DetailNormal", surf[kind * 3 + 1]);
+            m.SetTexture("_DetailRough", surf[kind * 3 + 2]);
+            m.SetFloat("_DetailScale", SurfaceByTier[tier, 1]);
+            m.SetFloat("_AlbedoAmount", SurfaceByTier[tier, 2]);
+            m.SetFloat("_NormalStrength", SurfaceByTier[tier, 3]);
+            m.SetFloat("_RoughAmount", SurfaceByTier[tier, 4]);
+            m.SetFloat("_Grain", 0); // 진짜 사진이 있으면 가짜 질감은 끔
+        }
         int tierIndex;
         Color baseColor;
 
@@ -107,11 +149,15 @@ namespace KeycapIdle
             cam.fieldOfView = 28;
             cam.nearClipPlane = 0.1f;
             cam.farClipPlane = 60f;
-            cam.allowHDR = false;
             int w = 1024, h = Mathf.RoundToInt(1024 * size.y / size.x);
             rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { antiAliasing = 8, name = "Keycap3D_RT" };
             rt.Create();
             cam.targetTexture = rt;
+
+            // 빛 번짐(블룸): 밝기 1을 넘는 빛을 담을 수 있는 폰에서만 켬
+            bool bloomOk = KeycapBloom.DeviceCanBloom();
+            cam.allowHDR = bloomOk;
+            if (bloomOk) bloom = KeycapBloom.Attach(cam);
 
             // 조명: 진열장처럼 위에서 내리쬐는 스포트라이트(그림자) + 양옆 뒤에서 테두리를 살리는 빛
             var spotGo = new GameObject("Keycap3D_Spot") { layer = Layer };
@@ -123,7 +169,7 @@ namespace KeycapIdle
             key.spotAngle = 46f;
             key.innerSpotAngle = 20f;
             key.range = 12f;
-            key.intensity = 5.5f;
+            key.intensity = 2.6f;
             key.color = new Color(1f, 0.97f, 0.92f);
             key.cullingMask = 1 << Layer;
             key.renderMode = LightRenderMode.ForcePixel;
@@ -142,9 +188,19 @@ namespace KeycapIdle
             RenderSettings.ambientSkyColor = new Color(0.3f, 0.31f, 0.35f);
             RenderSettings.ambientEquatorColor = new Color(0.2f, 0.2f, 0.22f);
             RenderSettings.ambientGroundColor = new Color(0.1f, 0.1f, 0.11f);
+            // 반사: 실제 사진 스튜디오를 360도로 찍은 HDRI (금속·유리·광택 플라스틱에 진짜 같은 반사)
+            var hdri = Resources.Load<Cubemap>("Surfaces/StudioHDRI");
             RenderSettings.defaultReflectionMode = UnityEngine.Rendering.DefaultReflectionMode.Custom;
-            RenderSettings.customReflectionTexture = MakeEnvironment();
-            RenderSettings.reflectionIntensity = 1f;
+            RenderSettings.customReflectionTexture = hdri != null ? (Texture)hdri : MakeEnvironment();
+            RenderSettings.reflectionIntensity = hdri != null ? 0.7f : 1f;
+
+            // 실제 재질 사진 (없으면 예전처럼 단색)
+            surf = new[]
+            {
+                Resources.Load<Texture2D>("Surfaces/Plastic_Color"), Resources.Load<Texture2D>("Surfaces/Plastic_Normal"), Resources.Load<Texture2D>("Surfaces/Plastic_Rough"),
+                Resources.Load<Texture2D>("Surfaces/Wood_Color"), Resources.Load<Texture2D>("Surfaces/Wood_Normal"), Resources.Load<Texture2D>("Surfaces/Wood_Rough"),
+                Resources.Load<Texture2D>("Surfaces/Metal_Color"), Resources.Load<Texture2D>("Surfaces/Metal_Normal"), Resources.Load<Texture2D>("Surfaces/Metal_Rough"),
+            };
 
             // UI 카드: 둥근 사진 액자 안에 3D 화면
             var card = UI.Img(parent, Studio, true, 2.5f);
@@ -195,6 +251,7 @@ namespace KeycapIdle
             m.SetFloat("_Glossiness", look.Smooth);
             m.SetColor("_LegendColor", tier.Text);
             if (m.HasProperty("_Grain")) m.SetFloat("_Grain", GrainByTier[tierIndex]);
+            if (!glassy) ApplySurface(m, tierIndex);
             glow = look.Glow;
 
             RenderLegend(tier.Name);
@@ -337,6 +394,7 @@ namespace KeycapIdle
             m.triangles = new[] { 0, 1, 2, 0, 2, 3 };
             m.RecalculateNormals();
             m.RecalculateBounds();
+            SetTangents(m);
             return m;
         }
 
@@ -419,7 +477,23 @@ namespace KeycapIdle
             mesh.SetTriangles(tris, 0);
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
+            SetTangents(mesh);
             return mesh;
+        }
+
+        /// <summary>노멀맵 계산에 필요한 접선(표면을 따라가는 방향)을 넣어 줌. 방향만 일정하면 충분.</summary>
+        static void SetTangents(Mesh mesh)
+        {
+            var normals = mesh.normals;
+            var tangents = new Vector4[normals.Length];
+            for (int i = 0; i < normals.Length; i++)
+            {
+                var n = normals[i];
+                var refAxis = Mathf.Abs(n.y) < 0.95f ? Vector3.up : Vector3.right;
+                var t = Vector3.Cross(refAxis, n).normalized;
+                tangents[i] = new Vector4(t.x, t.y, t.z, 1f);
+            }
+            mesh.tangents = tangents;
         }
 
         static Vector3[] Outline(float w, float d, float r, float y, float z, int seg)

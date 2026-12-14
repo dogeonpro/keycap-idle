@@ -208,7 +208,7 @@ namespace KeycapIdle
             float pulse = 0.82f + 0.18f * Mathf.Sin(t * 2.6f) + 0.05f * Mathf.Sin(t * 11.3f);
 
             // 후광 (항상 카메라를 바라봄)
-            float haloAmount = (level >= 3 ? Mathf.Lerp(0.7f, 0.95f, strength) * pulse : 0f) + flash * 0.9f;
+            float haloAmount = (level >= 3 ? Mathf.Lerp(0.28f, 0.45f, strength) * pulse : 0f) + flash * 0.6f;
             halo.gameObject.SetActive(haloAmount > 0.001f);
             if (haloAmount > 0.001f)
             {
@@ -221,12 +221,12 @@ namespace KeycapIdle
             {
                 float s = Mathf.Lerp(2.3f, 3.6f, strength);
                 floorGlow.localScale = new Vector3(s, 1, s);
-                floorGlowMat.SetColor("_Color", Glow(fxColor, Mathf.Lerp(0.75f, 0.9f, strength) * pulse + flash * 0.8f));
+                floorGlowMat.SetColor("_Color", Glow(fxColor, Mathf.Lerp(0.35f, 0.5f, strength) * pulse + flash * 0.5f));
             }
             if (ring.gameObject.activeSelf)
             {
                 ring.localRotation = Quaternion.Euler(0, t * Mathf.Lerp(25f, 70f, strength), 0);
-                float k = Mathf.Lerp(0.3f, 0.8f, strength) * (0.85f + 0.15f * Mathf.Sin(t * 4f));
+                float k = Mathf.Lerp(0.3f, 0.65f, strength) * (0.85f + 0.15f * Mathf.Sin(t * 4f));
                 ringMat.SetColor("_Color", Glow(fxColor, k));
             }
 
@@ -273,7 +273,7 @@ namespace KeycapIdle
             // 효과의 빛이 키캡을 비춤 (번개가 칠 때 깜빡)
             float li = level < 3 ? 0f : Mathf.Lerp(0.5f, 1.3f, strength) * pulse;
             li += Mathf.Min(boltCount, 4) * 0.08f * (flicker > 0 ? Random.Range(0.6f, 1.4f) : 0f);
-            fxLight.intensity = li + flash * 1.5f;
+            fxLight.intensity = (li + flash * 1.5f) * 0.6f;
             fxLight.color = level >= 3 ? fxColor : Color.white;
         }
 
