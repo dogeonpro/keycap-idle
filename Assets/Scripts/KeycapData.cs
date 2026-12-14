@@ -40,7 +40,7 @@ namespace KeycapIdle
 
         public static readonly KeycapTier[] Tiers =
         {
-            new KeycapTier("플라스틱",     "#B8BCC6", "#7E838F", "#2B2E36"),
+            new KeycapTier("플라스틱",     "#7D828D", "#555963", "#F0F2F5"), // 진한 회색 (흰 ABS와 구분)
             new KeycapTier("ABS",          "#F4F4F0", "#B9B9B2", "#2B2E36"),
             new KeycapTier("PBT",          "#E9D9B8", "#B39F7A", "#4A3B22"),
             new KeycapTier("더블샷",       "#6EC3F4", "#3A86B8", "#0E2A40"),
@@ -50,9 +50,9 @@ namespace KeycapIdle
             new KeycapTier("알루미늄",     "#D8DEE6", "#8C96A3", "#2B2E36"),
             new KeycapTier("황동",         "#E2B65A", "#A57C2A", "#3D2A05"),
             new KeycapTier("크리스탈",     "#9FF3F0", "#4FB7C2", "#0D3B40"),
-            new KeycapTier("오로라",       "#7CF0A6", "#3FA6C8", "#0D2B30"),
-            new KeycapTier("네온",         "#3DF5FF", "#1A8FD0", "#06213A"),
-            new KeycapTier("홀로그램",     "#E6D8FF", "#9FA8E8", "#2A1F5C"),
+            new KeycapTier("오로라",       "#9C7CF0", "#5A3FC8", "#FFFFFF"), // 청록→보라→분홍으로 계속 변함
+            new KeycapTier("네온",         "#C6FF2E", "#6FB81A", "#1E3300"), // 형광 연두
+            new KeycapTier("홀로그램",     "#D9E2FF", "#9FA8E8", "#2A1F5C"), // 은빛 무지개
             new KeycapTier("은하수",       "#3A2C8A", "#1C1450", "#FFE9A8"),
             new KeycapTier("흑요석",       "#2E2838", "#120F18", "#D8B8FF"),
             new KeycapTier("전설의 아티산", "#FFD54A", "#E0742A", "#5A2500"),

@@ -297,15 +297,15 @@ namespace KeycapIdle
 
             var m = capRenderer.sharedMaterial;
             var col = baseColor;
-            if (tierIndex == 10) // 오로라: 색이 천천히 변함
+            if (tierIndex == 10) // 오로라: 청록 → 파랑 → 보라 → 분홍 사이를 천천히 오감 (크리스탈·네온과 안 겹치게)
             {
-                var hsv = Color.HSVToRGB(Mathf.Repeat(Time.time * 0.08f, 1f), 0.45f, 1f);
+                var hsv = Color.HSVToRGB(0.47f + 0.43f * (0.5f + 0.5f * Mathf.Sin(Time.time * 0.5f)), 0.6f, 1f);
                 col = new Color(hsv.r, hsv.g, hsv.b, baseColor.a);
                 m.SetColor("_Color", col);
             }
             else if (tierIndex == 12) // 홀로그램: 보는 방향 따라 빛이 바뀌는 느낌으로 옅은 무지개가 빠르게 흐름
             {
-                var hsv = Color.HSVToRGB(Mathf.Repeat(Time.time * 0.25f, 1f), 0.25f, 1f);
+                var hsv = Color.HSVToRGB(Mathf.Repeat(Time.time * 0.25f, 1f), 0.5f, 1f);
                 col = new Color(hsv.r, hsv.g, hsv.b, baseColor.a);
                 m.SetColor("_Color", col);
             }
