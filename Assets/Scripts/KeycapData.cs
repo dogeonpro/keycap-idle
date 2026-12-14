@@ -147,8 +147,11 @@ namespace KeycapIdle
         // 자동 타건기: 1초마다 자동으로 n번 눌러 줌 (방치 요소)
         // ── 자동 타건기: 키캡 단계와 상관없이 타건기 레벨로만 수입이 정해져요 ──
         public const int MaxAutoLevel = 50;
-        /// <summary>지금 레벨 → 다음 레벨 가격. 300에서 시작해 레벨마다 1.24배.</summary>
-        public static double AutoCost(int autoLevel) => Math.Ceiling(300 * Math.Pow(1.24, autoLevel));
+        /// <summary>
+        /// 지금 레벨 → 다음 레벨 가격. 300에서 시작해 레벨마다 1.24배, 거기에 (1 + 레벨/25)를 곱해요.
+        /// 그래서 처음은 그대로(본전 약 8분)지만 뒤로 갈수록 본전이 오래 걸려요 (Lv.30 약 1시간 30분, Lv.50 약 10시간).
+        /// </summary>
+        public static double AutoCost(int autoLevel) => Math.Ceiling(300 * Math.Pow(1.24, autoLevel) * (1 + autoLevel / 25.0));
         /// <summary>1초에 버는 TP. 0.5 x 레벨 x 1.12^레벨 (Lv1 0.6, Lv10 15.5, Lv30 449, Lv50 7,225).</summary>
         public static double AutoIncome(int autoLevel) =>
             autoLevel <= 0 ? 0 : Math.Round(0.5 * autoLevel * Math.Pow(1.12, autoLevel), 1);
