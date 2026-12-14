@@ -33,7 +33,7 @@ namespace KeycapIdle.EditorTools
         public static void Apply()
         {
             PlayerSettings.companyName = "MyStudio";
-            PlayerSettings.productName = "키캡 키우기";
+            PlayerSettings.productName = "키캡키우기";
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.Portrait;
             PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.mystudio.keycapidle");
 
