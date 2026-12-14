@@ -13,7 +13,7 @@ PlayerSettings:
   targetDevice: 2
   useOnDemandResources: 0
   accelerometerFrequency: 60
-  companyName: MyStudio
+  companyName: dogeonpro
   productName: "\uD0A4\uCEA1\uD0A4\uC6B0\uAE30"
   defaultCursor: {fileID: 0}
   cursorHotspot: {x: 0, y: 0}
@@ -180,7 +180,7 @@ PlayerSettings:
   androidMaxAspectRatio: 2.4
   androidMinAspectRatio: 1
   applicationIdentifier:
-    Android: com.mystudio.keycapidle
+    Android: com.dogeonpro.keycapidle
   buildNumber:
     Standalone: 0
     VisionOS: 0

@@ -32,10 +32,10 @@ namespace KeycapIdle.EditorTools
         [MenuItem("Keycap/프로젝트 설정 적용")]
         public static void Apply()
         {
-            PlayerSettings.companyName = "MyStudio";
+            PlayerSettings.companyName = "dogeonpro";
             PlayerSettings.productName = "키캡키우기";
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.Portrait;
-            PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.mystudio.keycapidle");
+            PlayerSettings.SetApplicationIdentifier(NamedBuildTarget.Android, "com.dogeonpro.keycapidle");
 
             if (!File.Exists(ScenePath))
             {
