@@ -141,9 +141,24 @@ namespace KeycapIdle
 
         // ── 광고 보상 ──
         public const int RevivePerDay = 3;          // 부서진 키캡 광고로 되살리기, 하루 횟수
-        public const float TpAdCooldown = 60f;      // 상점 TP 꾸러미(광고), 다시 받기까지(초)
-        /// <summary>TP 꾸러미: 지금 강화 비용의 20% (강화 1번 값을 통째로 주지는 않아요).</summary>
-        public static double TpAdReward(int level) => Math.Max(20, Math.Ceiling(EnhanceCost(level) * 0.2));
+
+        // ── TP 꾸러미 (상점, 광고 1번씩). 큰 꾸러미일수록 다시 받기까지 오래 기다려요 ──
+        // 가장 큰 꾸러미도 강화 1번 값을 통째로 주지는 않아요 (최대 80%).
+        public static readonly string[] PackNames = { "동전 한 줌", "작은 주머니", "두둑한 주머니", "보물 상자", "황금 금고" };
+        static readonly double[] PackPercent = { 0.10, 0.20, 0.35, 0.50, 0.80 };
+        static readonly double[] PackMin = { 10, 20, 35, 50, 80 };
+        public static readonly int[] PackCooldownSeconds = { 60, 5 * 60, 15 * 60, 60 * 60, 3 * 60 * 60 };
+        public const int PackCount = 5;
+        public static double PackReward(int pack, int level) =>
+            Math.Max(PackMin[pack], Math.Ceiling(EnhanceCost(level) * PackPercent[pack]));
+
+        // ── 강화 도구 (상점) ──
+        public const float HammerGauge = 50f;       // 장인의 망치: 장인 게이지 +50%
+        public static double HammerCost(int level) => Math.Ceiling(EnhanceCost(level) * 2);
+        public const int RepairDrop = 5;            // 수리 키트: 부서져도 5단계만 내려감
+        public static double RepairCost(int level) => Math.Ceiling(EnhanceCost(level) * 2.5);
+        public const int OverclockSeconds = 10 * 60; // 오버클럭 칩: 10분 동안 자동 타건기 2배
+        public static double OverclockCost(int autoLevel) => Math.Max(100, Math.Ceiling(AutoIncome(autoLevel) * 300));
 
         public static readonly string[] SwitchNames = { "적축", "갈축", "청축" };
         public static readonly string[] SwitchDescs =
@@ -185,6 +200,9 @@ namespace KeycapIdle
         public float gauge;          // 장인 게이지 0~100 (실패할수록 참, 성공/파괴하면 0)
         public int reviveDay;        // 되살리기를 쓴 날
         public int revivesUsed;      // 그날 쓴 횟수
+        public bool repairKit;       // 수리 키트: 부서지면 +0 대신 5단계만 내려감 (부서질 때 1번 씀)
+        public long overclockUntil;  // 오버클럭 칩이 끝나는 시각 (UTC Ticks)
+        public long[] packReady;     // TP 꾸러미 5개, 각각 다시 받을 수 있는 시각 (UTC Ticks)
         public int switchType;
         public bool[] ownedSwitch;
         public long lastSaveTicks;
@@ -225,6 +243,12 @@ namespace KeycapIdle
             if (double.IsNaN(points) || points < 0) points = 0;
             if (float.IsNaN(gauge)) gauge = 0;
             gauge = Mathf.Clamp(gauge, 0f, 100f);
+            if (packReady == null || packReady.Length != KeycapData.PackCount)
+            {
+                var old = packReady;
+                packReady = new long[KeycapData.PackCount];
+                if (old != null) Array.Copy(old, packReady, Math.Min(old.Length, KeycapData.PackCount));
+            }
         }
     }
 

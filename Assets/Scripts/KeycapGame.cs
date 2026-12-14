@@ -97,6 +97,7 @@ namespace KeycapIdle
         {
             float dt = Time.deltaTime;
             if (boostLeft > 0) boostLeft = Mathf.Max(0, boostLeft - dt);
+            UpdateEventBubble(dt);
             data.points += AutoRate() * dt;
 
             HandleKeyboard();
@@ -198,6 +199,7 @@ namespace KeycapIdle
         double AutoRate(bool withBoost = true)
         {
             double r = KeycapData.AutoIncome(data.autoLevel);
+            if (withBoost && IsActive(data.overclockUntil)) r *= 2; // 오버클럭 칩
             return withBoost ? r * BoostMult : r;
         }
 
@@ -262,7 +264,7 @@ namespace KeycapIdle
             int from = data.level;
             bool guaranteed = data.gauge >= 100f;
             var result = Roll(from, data.gauge, data.lube);
-            bool shieldUsed = false;
+            bool shieldUsed = false, repaired = false;
             if (result == EnhanceResult.Break && data.shield)
             {
                 result = EnhanceResult.Keep;
@@ -299,11 +301,23 @@ namespace KeycapIdle
                 case EnhanceResult.Break:
                     Play(crashClip);
                     data.breakCount++;
-                    data.level = 0;
                     data.gauge = 0;
-                    BigResult("파괴...", Palette.Pink);
                     Shards(from);
-                    Toast($"+{from} 키캡이 부서졌어요...\n새 플라스틱 키캡으로 다시 도전!", 3f);
+                    if (data.repairKit)
+                    {
+                        // 수리 키트: +0까지 떨어지지 않고 5단계만 내려감
+                        data.repairKit = false;
+                        data.level = Mathf.Max(0, from - KeycapData.RepairDrop);
+                        repaired = true;
+                        BigResult("수리 키트 발동!", KeycapTier.Hex("#FF8A8A"));
+                        Toast($"부서졌지만 수리 키트로 고쳤어요!\n+{from} → +{data.level}", 3f);
+                    }
+                    else
+                    {
+                        data.level = 0;
+                        BigResult("파괴...", Palette.Pink);
+                        Toast($"+{from} 키캡이 부서졌어요...\n새 플라스틱 키캡으로 다시 도전!", 3f);
+                    }
                     break;
             }
 
@@ -313,7 +327,7 @@ namespace KeycapIdle
             yield return new WaitForSeconds(0.25f);
             enhancing = false;
             RefreshHud();
-            if (result == EnhanceResult.Break) OfferRevive(from);
+            if (result == EnhanceResult.Break && !repaired) OfferRevive(from);
         }
 
         static EnhanceResult Roll(int level, float gauge, bool lube)
@@ -360,86 +374,204 @@ namespace KeycapIdle
         }
 
         // ───────────────────────── 상점 ─────────────────────────
-        // 윤활유, 보호 테이프는 TP 또는 광고로, TP 꾸러미는 광고로 받아요.
+        // 탭 2개: [강화 도구] 윤활유·보호 테이프·장인의 망치·수리 키트·오버클럭 칩 (TP 또는 광고)
+        //         [TP 꾸러미] 5단계, 광고 1번씩. 큰 꾸러미일수록 다시 받기까지 오래 걸려요.
 
-        float tpAdReadyAt;
+        int storeTab;
+        readonly System.Collections.Generic.Dictionary<string, Sprite> icons = new System.Collections.Generic.Dictionary<string, Sprite>();
 
-        void OpenStore()
+        /// <summary>Resources/Icons/{name}.png 그림을 불러와요 (한 번 불러오면 기억해 둠).</summary>
+        Sprite Icon(string name)
+        {
+            if (icons.TryGetValue(name, out var s)) return s;
+            var tex = Resources.Load<Texture2D>("Icons/" + name);
+            s = tex != null ? Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f) : null;
+            icons[name] = s;
+            return s;
+        }
+
+        Image IconImage(Transform parent, string name)
+        {
+            var img = UI.Img(parent, Color.white, false);
+            img.sprite = Icon(name);
+            img.preserveAspect = true;
+            img.raycastTarget = false;
+            if (img.sprite == null) img.color = Color.clear;
+            return img;
+        }
+
+        static bool IsActive(long untilTicks) => DateTime.UtcNow.Ticks < untilTicks;
+        static string Remain(long untilTicks)
+        {
+            var t = TimeSpan.FromTicks(Math.Max(0, untilTicks - DateTime.UtcNow.Ticks));
+            return t.TotalHours >= 1 ? $"{(int)t.TotalHours}시간 {t.Minutes}분" : t.TotalMinutes >= 1 ? $"{t.Minutes}분 {t.Seconds}초" : $"{Math.Max(1, t.Seconds)}초";
+        }
+
+        void OpenStore() => ShowStoreTab(storeTab);
+
+        void ShowStoreTab(int tab)
         {
             if (enhancing) return;
-            var win = OpenPanel("상점", 1010);
+            storeTab = tab;
+            var win = OpenPanel("상점", 1430);
+
+            string[] tabNames = { "강화 도구", "TP 꾸러미" };
+            for (int i = 0; i < 2; i++)
+            {
+                int t = i;
+                var tb = UI.Btn(win, tabNames[i], i == tab ? Palette.Orange : Palette.Row, 38, () => { if (storeTab != t) ShowStoreTab(t); });
+                UI.Place(tb.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(-215 + i * 430, -140), new Vector2(420, 90));
+            }
+
+            if (tab == 0) BuildToolsTab(win);
+            else BuildPacksTab(win);
+        }
+
+        RectTransform StoreRow(RectTransform win, int index, string icon, string title, string desc)
+        {
+            var row = UI.Img(win, Palette.Row).rectTransform;
+            UI.Place(row, new Vector2(0.5f, 1), new Vector2(0, -250 - index * 205), new Vector2(860, 185));
+            var ic = IconImage(row, icon);
+            UI.Place(ic.rectTransform, new Vector2(0, 0.5f), new Vector2(15, 0), new Vector2(150, 150));
+            var t = UI.Label(row, title, 38, Color.white, TextAnchor.MiddleLeft);
+            UI.Place(t.rectTransform, new Vector2(0, 0.5f), new Vector2(175, 40), new Vector2(330, 56));
+            UI.BestFit(t, 24);
+            var d = UI.Label(row, desc, 26, Palette.SubText, TextAnchor.MiddleLeft, FontStyle.Normal);
+            UI.Place(d.rectTransform, new Vector2(0, 0.5f), new Vector2(175, -30), new Vector2(330, 90));
+            UI.BestFit(d, 16);
+            return row;
+        }
+
+        void BuildToolsTab(RectTransform win)
+        {
             int lv = data.level;
             bool max = lv >= KeycapData.MaxLevel;
-
-            // 윤활유
-            double lubeCost = KeycapData.LubeCost(lv);
-            // 성공 확률이 이미 100%면(낮은 단계, 장인 게이지 가득) 윤활유를 못 사요
             bool already100 = !max && KeycapData.EffectiveChance(lv, data.gauge, false) >= 1f;
-            var r1 = Row(win, -160, "윤활유", data.lube ? "<color=#7FD0FF>발라 둠!</color> 다음 강화 성공 +10%"
-                : already100 ? "지금은 성공 확률이 이미\n<color=#7FD0FF>100%</color>예요"
-                : "다음 강화 1번 성공 확률 +10%", 420);
-            StoreButtons(r1, data.lube || max, lubeCost, Palette.Blue, () => GetLube(), () => GetLube(),
+            string from = $"+{KeycapData.BreakFromLevel}";
+            bool lowLevel = lv < KeycapData.BreakFromLevel;
+
+            // 1. 윤활유
+            var r = StoreRow(win, 0, "lube", "윤활유", data.lube ? "<color=#7FD0FF>발라 둠!</color>\n다음 강화 성공 +10%"
+                : already100 ? "지금은 성공 확률이\n이미 <color=#7FD0FF>100%</color>예요" : "다음 강화 1번\n성공 확률 +10%");
+            StoreButtons(r, data.lube || max, KeycapData.LubeCost(lv), Palette.Blue, GetLube, GetLube,
                 already100 ? "이미 100%" : null, "지금은 성공 확률이 이미 100%라\n윤활유가 필요 없어요!");
 
-            // 보호 테이프: 부서질 수 있는 단계(+15)부터 살 수 있어요
-            double tapeCost = KeycapData.TapeCost(lv);
-            bool tapeLocked = lv < KeycapData.BreakFromLevel;
-            string from = $"+{KeycapData.BreakFromLevel}";
-            var r2 = Row(win, -380, "보호 테이프", data.shield ? "<color=#C9A8FF>붙여 둠!</color> 다음 강화 파괴 방지"
-                : tapeLocked ? $"<color=#C9A8FF>{from}</color>부터 살 수 있어요\n(그 전에는 부서지지 않아요)"
-                : "다음 강화 1번 부서지지 않아요", 420);
-            StoreButtons(r2, data.shield || max, tapeCost, Palette.Purple,
+            // 2. 보호 테이프 (+15부터)
+            r = StoreRow(win, 1, "tape", "보호 테이프", data.shield ? "<color=#C9A8FF>붙여 둠!</color>\n다음 강화 파괴 방지"
+                : lowLevel ? $"<color=#C9A8FF>{from}</color>부터 살 수 있어요\n(그 전엔 안 부서져요)" : "다음 강화 1번\n부서지지 않아요");
+            StoreButtons(r, data.shield || max, KeycapData.TapeCost(lv), Palette.Purple,
                 () => GetTape("보호 테이프를 붙였어요!\n다음 강화 1번은 부서지지 않아요"),
                 () => GetTape("보호 테이프 획득!\n다음 강화 1번은 부서지지 않아요"),
-                tapeLocked ? from + "부터" : null, $"보호 테이프는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요");
+                lowLevel ? from + "부터" : null, $"보호 테이프는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요");
 
-            // TP 꾸러미 (광고만)
-            double reward = KeycapData.TpAdReward(lv);
-            float wait = tpAdReadyAt - Time.unscaledTime;
-            var r3 = Row(win, -600, "TP 꾸러미", $"광고 보고 <color=#FFE066>{NumberFormat.Fmt(reward)} TP</color> 받기\n(1분에 1번)", 420);
-            var ad = UI.Btn(r3, wait > 0 ? $"{Mathf.CeilToInt(wait)}초 뒤" : "광고 보고\n<size=28>받기</size>",
-                wait > 0 ? Palette.Disabled : Palette.Orange, 32, () =>
-                {
-                    if (tpAdReadyAt - Time.unscaledTime > 0) { Toast($"{Mathf.CeilToInt(tpAdReadyAt - Time.unscaledTime)}초 뒤에 또 받을 수 있어요"); return; }
-                    AdService.ShowRewarded(this, panelLayer, () =>
+            // 3. 장인의 망치: 장인 게이지 +50% (바로 사용)
+            r = StoreRow(win, 2, "hammer", "장인의 망치", already100 ? "지금은 성공 확률이\n이미 <color=#FFB347>100%</color>예요"
+                : $"장인 게이지 <color=#FFB347>+{KeycapData.HammerGauge:0}%</color>\n(지금 {Mathf.FloorToInt(data.gauge)}%)");
+            StoreButtons(r, max, KeycapData.HammerCost(lv), KeycapTier.Hex("#C8822E"), UseHammer, UseHammer,
+                already100 ? "이미 100%" : null, "지금은 성공 확률이 이미 100%라\n망치가 필요 없어요!");
+
+            // 4. 수리 키트 (+15부터): 부서지면 +0 대신 5단계만 내려감
+            r = StoreRow(win, 3, "repair", "수리 키트", data.repairKit ? "<color=#FF8A8A>챙겨 둠!</color>\n부서지면 고쳐 줘요"
+                : lowLevel ? $"<color=#FF8A8A>{from}</color>부터 살 수 있어요" : $"부서져도 +0 대신\n<color=#FF8A8A>{KeycapData.RepairDrop}단계</color>만 내려가요");
+            StoreButtons(r, data.repairKit || max, KeycapData.RepairCost(lv), KeycapTier.Hex("#D8404E"),
+                () => GetRepair("수리 키트를 챙겼어요!\n부서지면 5단계만 내려가요"), () => GetRepair("수리 키트 획득!\n부서지면 5단계만 내려가요"),
+                lowLevel ? from + "부터" : null, $"수리 키트는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요");
+
+            // 5. 오버클럭 칩: 10분 동안 자동 타건기 2배
+            bool oc = IsActive(data.overclockUntil);
+            bool noAuto = data.autoLevel <= 0;
+            r = StoreRow(win, 4, "overclock", "오버클럭 칩", oc ? $"<color=#5FE0A0>작동 중!</color>\n{Remain(data.overclockUntil)} 남음"
+                : noAuto ? "자동 타건기를\n먼저 사 주세요" : $"10분 동안\n자동 타건기 <color=#5FE0A0>2배</color>");
+            StoreButtons(r, oc, KeycapData.OverclockCost(data.autoLevel), KeycapTier.Hex("#2E9A6A"), UseOverclock, UseOverclock,
+                noAuto ? "타건기 필요" : null, "자동 타건기가 있어야 쓸 수 있어요!", oc ? "작동 중" : null);
+        }
+
+        void BuildPacksTab(RectTransform win)
+        {
+            for (int i = 0; i < KeycapData.PackCount; i++)
+            {
+                int p = i;
+                double reward = KeycapData.PackReward(p, data.level);
+                int cd = KeycapData.PackCooldownSeconds[p];
+                string again = cd >= 3600 ? $"{cd / 3600}시간" : $"{cd / 60}분";
+                var r = StoreRow(win, i, "pack" + (i + 1), KeycapData.PackNames[i],
+                    $"<color=#FFE066>{NumberFormat.Fmt(reward)} TP</color>\n(다시 받기: {again})");
+                bool waiting = IsActive(data.packReady[p]);
+                var b = UI.Btn(r, waiting ? $"{Remain(data.packReady[p])} 뒤" : "광고 보고\n<size=28>받기</size>",
+                    waiting ? Palette.Disabled : Palette.Orange, 32, () =>
                     {
-                        tpAdReadyAt = Time.unscaledTime + KeycapData.TpAdCooldown;
-                        data.points += reward;
-                        Play(discoverClip);
-                        Toast($"+{NumberFormat.Fmt(reward)} TP 받았어요!");
-                        Save();
-                        RefreshHud();
-                        OpenStore();
+                        if (IsActive(data.packReady[p])) { Toast($"{Remain(data.packReady[p])} 뒤에 또 받을 수 있어요"); return; }
+                        AdService.ShowRewarded(this, panelLayer, () =>
+                        {
+                            data.packReady[p] = DateTime.UtcNow.Ticks + TimeSpan.TicksPerSecond * KeycapData.PackCooldownSeconds[p];
+                            data.points += reward;
+                            Play(discoverClip);
+                            Toast($"{KeycapData.PackNames[p]}!\n+{NumberFormat.Fmt(reward)} TP 받았어요!");
+                            Save();
+                            RefreshHud();
+                            ShowStoreTab(1);
+                        });
                     });
-                });
-            UI.Place(ad.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(190, 130));
+                UI.Place(b.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(335, 125));
+            }
         }
 
         /// <summary>상점 한 줄의 [TP로 사기] [광고 보고] 두 버튼.</summary>
         void StoreButtons(RectTransform row, bool owned, double cost, Color color, Action onBuy, Action onAd,
-            string lockedLabel = null, string lockedMsg = null)
+            string lockedLabel = null, string lockedMsg = null, string ownedLabel = null)
         {
             if (!owned && lockedLabel != null)
             {
                 var locked = UI.Btn(row, lockedLabel, Palette.Disabled, 30, () => { Play(errorClip); Toast(lockedMsg); });
-                UI.Place(locked.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(390, 130));
+                UI.Place(locked.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(335, 125));
                 return;
             }
             if (owned)
             {
-                var done = UI.Btn(row, data.level >= KeycapData.MaxLevel ? "필요 없음" : "가지고 있어요", Palette.Disabled, 30, () => { });
-                UI.Place(done.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(390, 130));
+                string label = ownedLabel ?? (data.level >= KeycapData.MaxLevel ? "필요 없음" : "가지고 있어요");
+                var done = UI.Btn(row, label, Palette.Disabled, 30, () => { });
+                UI.Place(done.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(335, 125));
                 return;
             }
-            var buy = UI.Btn(row, $"TP로 사기\n<size=28>{NumberFormat.Fmt(cost)}</size>", data.points >= cost ? color : Palette.Disabled, 30, () =>
+            var buy = UI.Btn(row, $"TP로 사기\n<size=26>{NumberFormat.Fmt(cost)}</size>", data.points >= cost ? color : Palette.Disabled, 28, () =>
             {
                 if (!Spend(cost)) return;
                 onBuy();
             });
-            UI.Place(buy.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-220, 0), new Vector2(190, 130));
-            var ad = UI.Btn(row, "광고 보고\n<size=28>무료</size>", Palette.Orange, 30, () =>
+            UI.Place(buy.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-195, 0), new Vector2(160, 125));
+            var ad = UI.Btn(row, "광고 보고\n<size=26>무료</size>", Palette.Orange, 28, () =>
                 AdService.ShowRewarded(this, panelLayer, onAd));
-            UI.Place(ad.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(190, 130));
+            UI.Place(ad.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(160, 125));
+        }
+
+        void UseHammer()
+        {
+            data.gauge = Mathf.Min(100f, data.gauge + KeycapData.HammerGauge);
+            Play(discoverClip);
+            Toast(data.gauge >= 100f ? "장인 게이지 가득!\n다음 강화는 무조건 성공해요" : $"장인 게이지 +{KeycapData.HammerGauge:0}%!");
+            Save();
+            RefreshHud();
+            ShowStoreTab(0);
+        }
+
+        void GetRepair(string msg)
+        {
+            data.repairKit = true;
+            Play(discoverClip);
+            Toast(msg);
+            Save();
+            RefreshHud();
+            ShowStoreTab(0);
+        }
+
+        void UseOverclock()
+        {
+            data.overclockUntil = DateTime.UtcNow.Ticks + TimeSpan.TicksPerSecond * KeycapData.OverclockSeconds;
+            Play(discoverClip);
+            Toast("오버클럭 칩 작동!\n10분 동안 자동 타건기 2배");
+            Save();
+            RefreshHud();
+            ShowStoreTab(0);
         }
 
         void GetLube()
@@ -618,7 +750,6 @@ namespace KeycapIdle
                 data = SaveData.NewGame();
                 data.soundOff = soundOff;
                 boostLeft = 0;
-                tpAdReadyAt = 0;
                 Save();
                 RefreshKeycap();
                 RefreshHud();
@@ -680,6 +811,67 @@ namespace KeycapIdle
 
             hintText = UI.Label(root, "", 36, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
             UI.Place(hintText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0, -60), new Vector2(1000, 50));
+
+            // 2배 이벤트 풍선: 키캡 카드 오른쪽 위에 가끔 나타나요
+            eventBtn = UI.Btn(root, "", Palette.Orange, 30, OnEventBubble);
+            eventBubble = eventBtn.Image.rectTransform;
+            UI.Place(eventBubble, new Vector2(0.5f, 0.5f), new Vector2(300, 500), new Vector2(210, 100));
+            UI.AddOutline(eventBtn.Image, 4f);
+            eventBubble.gameObject.SetActive(false);
+        }
+
+        // ───────────────────────── 2배 이벤트 풍선 ─────────────────────────
+        // 처음엔 40초 뒤, 그 다음부터 2분 30초마다 25초 동안 나타나요. 눌러서 광고를 보면 60초 동안 TP 2배.
+        const float EventFirstDelay = 40f, EventInterval = 150f, EventShowSeconds = 25f;
+        RectTransform eventBubble;
+        UIButton eventBtn;
+        float eventTimer = EventFirstDelay, eventShowLeft;
+
+        void UpdateEventBubble(float dt)
+        {
+            if (eventBubble == null) return;
+            bool boosting = boostLeft > 0;
+            if (!boosting && eventShowLeft <= 0)
+            {
+                eventTimer -= dt;
+                if (eventTimer <= 0 && openPanel == null && challenge == null)
+                {
+                    eventShowLeft = EventShowSeconds;
+                    eventTimer = EventInterval;
+                }
+            }
+            if (eventShowLeft > 0 && !boosting) eventShowLeft -= dt;
+
+            bool show = boosting || eventShowLeft > 0;
+            if (eventBubble.gameObject.activeSelf != show) eventBubble.gameObject.SetActive(show);
+            if (!show) return;
+
+            if (boosting)
+            {
+                eventBtn.Label.text = $"TP 2배 중!\n<size=34>{Mathf.CeilToInt(boostLeft)}초</size>";
+                eventBtn.Image.color = KeycapTier.Hex("#3CC47C");
+                eventBubble.localScale = Vector3.one;
+            }
+            else
+            {
+                eventBtn.Label.text = $"광고 보고\n<size=26>60초 TP 2배!</size>";
+                eventBtn.Image.color = Palette.Orange;
+                float s = 1f + 0.06f * Mathf.Sin(Time.unscaledTime * 6f);
+                eventBubble.localScale = new Vector3(s, s, 1);
+            }
+        }
+
+        void OnEventBubble()
+        {
+            if (boostLeft > 0) { Toast($"TP 2배 진행 중! 남은 시간 {Mathf.CeilToInt(boostLeft)}초"); return; }
+            AdService.ShowRewarded(this, panelLayer, () =>
+            {
+                eventShowLeft = 0;
+                boostLeft = BoostSeconds;
+                Play(discoverClip);
+                Toast("60초 동안 TP 2배!\n키캡을 마구 눌러 보세요!");
+                RefreshHud();
+            });
         }
 
         void BuildInfo(RectTransform root)
@@ -710,6 +902,12 @@ namespace KeycapIdle
             UI.Place(lubeBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(-255, -425), new Vector2(490, 110));
             shieldBtn = UI.Btn(root, "", Palette.Purple, 32, OpenStore);
             UI.Place(shieldBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(255, -425), new Vector2(490, 110));
+            foreach (var (btn, icon) in new[] { (lubeBtn, "lube"), (shieldBtn, "tape") })
+            {
+                var ic = IconImage(btn.Image.transform, icon);
+                UI.Place(ic.rectTransform, new Vector2(0, 0.5f), new Vector2(8, 0), new Vector2(100, 100));
+                btn.Label.rectTransform.offsetMin = new Vector2(100, btn.Label.rectTransform.offsetMin.y);
+            }
         }
 
         void BuildBottom(RectTransform root)
@@ -767,6 +965,7 @@ namespace KeycapIdle
 
             string sub = $"최고 기록 +{data.bestLevel}";
             if (data.autoLevel > 0) sub += $"  ·  자동 +{NumberFormat.Rate(AutoRate())}/초";
+            if (IsActive(data.overclockUntil)) sub += $"  ·  <color=#5FE0A0>오버클럭 {Remain(data.overclockUntil)}</color>";
             if (boostLeft > 0) sub += $"  ·  <color=#FFE066>2배 {Mathf.CeilToInt(boostLeft)}초</color>";
             subText.text = sub;
 
@@ -786,6 +985,7 @@ namespace KeycapIdle
             else if (chance >= 1f && lv >= KeycapData.BreakFromLevel) breakText.text = "<color=#FFE066>이번엔 무조건 성공해요!</color>";
             else if (brk <= 0) breakText.text = $"실패해도 안 부서져요 (+{KeycapData.BreakFromLevel}부터 위험!)";
             else if (data.shield) breakText.text = $"<color=#C9A8FF>파괴 확률 {NumberFormat.Percent(brk)} → 보호 테이프가 막아줘요</color>";
+            else if (data.repairKit) breakText.text = $"<color=#FF8A8A>파괴 확률 {NumberFormat.Percent(brk)} → 수리 키트가 있어요</color>";
             else breakText.text = $"<color=#FF7BA8>파괴 확률 {NumberFormat.Percent(brk)}</color>";
             sellText.text = $"판매가\n{NumberFormat.Fmt(KeycapData.SellPrice(lv))} TP";
 
