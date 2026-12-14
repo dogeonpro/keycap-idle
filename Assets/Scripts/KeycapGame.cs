@@ -1374,9 +1374,11 @@ namespace KeycapIdle
 
             int owned = 0;
             foreach (int l in data.auraLevel) if (l > 0) owned++;
-            var info = UI.Label(win, $"모은 오라 {owned} / {Auras.Count}  <size=28><color=#B8BEE8>· 가지고만 있어도 효과가 모두 들어와요</color></size>", 34, Palette.Yellow);
-            UI.Place(info.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -122), new Vector2(880, 50));
+            var info = UI.Label(win, $"모은 오라 {owned} / {Auras.Count}", 40, Palette.Yellow, TextAnchor.MiddleLeft);
+            UI.Place(info.rectTransform, new Vector2(0, 1), new Vector2(45, -116), new Vector2(560, 68));
             UI.BestFit(info, 20);
+            var all = UI.Btn(win, "보유 효과 모아보기", KeycapTier.Hex("#C04FD8"), 28, OpenAuraSummary);
+            UI.Place(all.Image.rectTransform, new Vector2(1, 1), new Vector2(-40, -116), new Vector2(280, 68));
 
             // 오라 11개 (4칸 x 3줄)
             for (int i = 0; i < Auras.Count; i++)
@@ -1469,6 +1471,42 @@ namespace KeycapIdle
                 OpenAuras();
             });
             UI.Place(look.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 30), new Vector2(400, 125));
+        }
+
+        /// <summary>가지고 있는 오라 효과를 한 화면에 모아서 보여줘요 (무지개 금빛 보너스 포함한 실제 숫자).</summary>
+        void OpenAuraSummary()
+        {
+            var ownedList = new System.Collections.Generic.List<int>();
+            for (int i = 0; i < Auras.Count; i++) if (data.auraLevel[i] > 0) ownedList.Add(i);
+
+            const float top = -125, step = 88, rowH = 80;
+            float height = -top + ownedList.Count * step + 90 + 170;
+            var win = OpenPanel("보유 효과 모아보기", Mathf.Max(700, height), false, OpenAuras);
+
+            for (int r = 0; r < ownedList.Count; r++)
+            {
+                int a = ownedList[r], lv = data.auraLevel[a];
+                var row = UI.Img(win, Palette.Row).rectTransform;
+                UI.Place(row, new Vector2(0.5f, 1), new Vector2(0, top - r * step), new Vector2(860, rowH));
+                var ic = IconImage(row, Auras.IconName(a));
+                UI.Place(ic.rectTransform, new Vector2(0, 0.5f), new Vector2(10, 0), new Vector2(66, 66));
+                var name = UI.Label(row, $"{Auras.Names[a]} <color=#FFE066>Lv.{lv}</color>", 28, Color.white, TextAnchor.MiddleLeft);
+                UI.Place(name.rectTransform, new Vector2(0, 0.5f), new Vector2(86, 0), new Vector2(270, 70));
+                UI.BestFit(name, 18);
+                var eff = UI.Label(row, Auras.EffectText(a, Auras.Value(data, (AuraId)a)), 27, Palette.Yellow, TextAnchor.MiddleLeft, FontStyle.Normal);
+                UI.Place(eff.rectTransform, new Vector2(0, 0.5f), new Vector2(360, 0), new Vector2(485, 70));
+                UI.BestFit(eff, 16);
+            }
+
+            int locked = Auras.Count - ownedList.Count;
+            string foot = locked > 0 ? $"아직 없는 오라 {locked}개 · 오라 창에서 받는 방법을 볼 수 있어요" : "오라를 전부 모았어요! 대단해요!";
+            if (data.auraLevel[(int)AuraId.Rainbow] > 0) foot = "무지개 금빛 보너스가 이미 들어간 숫자예요\n" + foot;
+            var f = UI.Label(win, foot, 26, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
+            UI.Place(f.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 165), new Vector2(860, 80));
+            UI.BestFit(f, 16);
+
+            var back = UI.Btn(win, "오라로 돌아가기", Palette.Blue, 40, OpenAuras);
+            UI.Place(back.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(460, 110));
         }
 
         void LevelUpAura(int a)
