@@ -141,8 +141,9 @@ namespace KeycapIdle
 
         // ── 광고 보상 ──
         public const int RevivePerDay = 3;          // 부서진 키캡 광고로 되살리기, 하루 횟수
-        public const float TpAdCooldown = 60f;      // TP 부족할 때 광고로 TP 받기, 다시 보기까지(초)
-        public static double TpAdReward(int level) => Math.Max(50, Math.Ceiling(EnhanceCost(level) * 0.6));
+        public const float TpAdCooldown = 60f;      // 상점 TP 꾸러미(광고), 다시 받기까지(초)
+        /// <summary>TP 꾸러미: 지금 강화 비용의 20% (강화 1번 값을 통째로 주지는 않아요).</summary>
+        public static double TpAdReward(int level) => Math.Max(20, Math.Ceiling(EnhanceCost(level) * 0.2));
 
         public static readonly string[] SwitchNames = { "적축", "갈축", "청축" };
         public static readonly string[] SwitchDescs =
