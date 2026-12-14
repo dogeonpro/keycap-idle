@@ -132,8 +132,13 @@ namespace KeycapIdle
 
         // 자동 타건기: 1초마다 자동으로 n번 눌러 줌 (방치 요소)
         public const int MaxAutoLevel = 10;
-        public static double AutoCost(int autoLevel) => Math.Ceiling(80 * Math.Pow(2.2, autoLevel));
-        public const double AutoTapEfficiency = 0.5; // 자동 타건은 손으로 누를 때의 절반
+        public static double AutoCost(int autoLevel) => Math.Ceiling(250 * Math.Pow(3.0, autoLevel));
+        public const double AutoTapEfficiency = 0.2; // 자동 타건 1레벨 = 1초에 0.2번 누르기
+
+        // ── 광고 보상 ──
+        public const int RevivePerDay = 3;          // 부서진 키캡 광고로 되살리기, 하루 횟수
+        public const float TpAdCooldown = 60f;      // TP 부족할 때 광고로 TP 받기, 다시 보기까지(초)
+        public static double TpAdReward(int level) => Math.Max(50, Math.Ceiling(EnhanceCost(level) * 0.6));
 
         public static readonly string[] SwitchNames = { "적축", "갈축", "청축" };
         public static readonly string[] SwitchDescs =
@@ -173,6 +178,8 @@ namespace KeycapIdle
         public bool shield;          // 보호 테이프: 다음 강화 1회 파괴 방지
         public bool lube;            // 윤활유: 다음 강화 성공 확률 +10%p
         public float gauge;          // 장인 게이지 0~100 (실패할수록 참, 성공/파괴하면 0)
+        public int reviveDay;        // 되살리기를 쓴 날
+        public int revivesUsed;      // 그날 쓴 횟수
         public int switchType;
         public bool[] ownedSwitch;
         public long lastSaveTicks;

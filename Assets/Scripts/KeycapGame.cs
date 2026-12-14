@@ -16,7 +16,7 @@ namespace KeycapIdle
     public class KeycapGame : MonoBehaviour
     {
         public const string SaveKey = "keycap_enhance_save_v2";
-        const double OfflineCapSeconds = 2 * 60 * 60; // 오프라인 보상 최대 2시간
+        const double OfflineCapSeconds = 60 * 60; // 오프라인 보상 최대 1시간
         const float BoostSeconds = 60f;
         const int SellConfirmFromLevel = 5;
 
@@ -203,7 +203,7 @@ namespace KeycapIdle
         {
             if (data.points < cost)
             {
-                Fail("TP가 부족해요! 키캡을 눌러서 모아 보세요");
+                OfferTpAd();
                 return false;
             }
             data.points -= cost;
@@ -311,6 +311,7 @@ namespace KeycapIdle
             yield return new WaitForSeconds(0.25f);
             enhancing = false;
             RefreshHud();
+            if (result == EnhanceResult.Break) OfferRevive(from);
         }
 
         static EnhanceResult Roll(int level, float gauge, bool lube)
@@ -356,18 +357,37 @@ namespace KeycapIdle
             Save();
         }
 
-        /// <summary>윤활유: TP로 사서 다음 강화 1번 성공 확률 +10%p.</summary>
+        /// <summary>윤활유: TP로 사거나 광고 보고 받기. 다음 강화 1번 성공 확률 +10%p.</summary>
         void OnLube()
         {
             if (enhancing) return;
             if (data.lube) { Toast("윤활유를 이미 발라 뒀어요!\n다음 강화 성공 확률 +10%"); return; }
-            if (!Spend(KeycapData.LubeCost(data.level))) return;
+            double cost = KeycapData.LubeCost(data.level);
+            var win = OpenPanel("윤활유", 760);
+            var info = UI.Label(win, "스위치에 윤활유를 바르면\n다음 강화 1번 <color=#7FD0FF>성공 확률 +10%</color>!", 38, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
+            UI.Place(info.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -190), new Vector2(860, 140));
+
+            var buy = UI.Btn(win, $"TP로 사기\n<size=34>{NumberFormat.Fmt(cost)} TP</size>", data.points >= cost ? Palette.Blue : Palette.Disabled, 40, () =>
+            {
+                if (!Spend(cost)) return;
+                GetLube();
+            });
+            UI.Place(buy.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(-215, -390), new Vector2(410, 150));
+            var ad = UI.Btn(win, "광고 보고\n<size=34>무료로 받기</size>", Palette.Orange, 40, () =>
+                AdService.ShowRewarded(this, panelLayer, GetLube));
+            UI.Place(ad.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(215, -390), new Vector2(410, 150));
+        }
+
+        void GetLube()
+        {
+            ClosePanel();
             data.lube = true;
             Play(coinClip);
             Toast("윤활유를 발랐어요!\n다음 강화 성공 확률 +10%");
             Save();
             RefreshHud();
         }
+
 
         /// <summary>보호 테이프: TP로 사거나 광고를 보고 받기. 다음 강화 1번 부서지지 않음.</summary>
         void OnShield()
@@ -431,6 +451,77 @@ namespace KeycapIdle
         {
             sfx.pitch = 1f;
             sfx.PlayOneShot(c);
+        }
+
+        static string AutoTaps(int lv) => (lv * KeycapData.AutoTapEfficiency).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+
+        float tpAdReadyAt;
+
+        /// <summary>TP가 모자랄 때: 광고 보고 TP 받기를 권함 (1분에 1번).</summary>
+        void OfferTpAd()
+        {
+            if (enhancing || challenge != null || AdService.IsShowing) { Fail("TP가 부족해요! 키캡을 눌러서 모아 보세요"); return; }
+            if (Time.unscaledTime < tpAdReadyAt)
+            {
+                Fail($"TP가 부족해요! 키캡을 눌러서 모아 보세요\n<size=30>(광고 보상은 {Mathf.CeilToInt(tpAdReadyAt - Time.unscaledTime)}초 뒤에 또 받을 수 있어요)</size>");
+                return;
+            }
+            Play(errorClip);
+            double reward = KeycapData.TpAdReward(data.level);
+            var win = OpenPanel("TP가 부족해요", 700, false);
+            var msg = UI.Label(win, $"광고를 보면 <color=#FFE066>{NumberFormat.Fmt(reward)} TP</color>를 바로 줘요!", 42, Color.white);
+            UI.Place(msg.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -190), new Vector2(860, 140));
+            var no = UI.Btn(win, "직접 모을래요", Palette.Disabled, 40, ClosePanel);
+            UI.Place(no.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 60), new Vector2(400, 150));
+            var ad = UI.Btn(win, $"광고 보고\n<size=34>+{NumberFormat.Fmt(reward)} TP</size>", Palette.Orange, 42, () =>
+                AdService.ShowRewarded(this, panelLayer, () =>
+                {
+                    ClosePanel();
+                    tpAdReadyAt = Time.unscaledTime + KeycapData.TpAdCooldown;
+                    data.points += reward;
+                    Play(discoverClip);
+                    Toast($"+{NumberFormat.Fmt(reward)} TP 받았어요!");
+                    Save();
+                    RefreshHud();
+                }));
+            UI.Place(ad.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 60), new Vector2(400, 150));
+        }
+
+        int RevivesLeft
+        {
+            get
+            {
+                if (data.reviveDay != Today) { data.reviveDay = Today; data.revivesUsed = 0; }
+                return Mathf.Max(0, KeycapData.RevivePerDay - data.revivesUsed);
+            }
+        }
+
+        /// <summary>키캡이 부서졌을 때: 광고 보고 되살리기 (하루 3번).</summary>
+        void OfferRevive(int lostLevel)
+        {
+            int left = RevivesLeft;
+            if (left <= 0 || lostLevel <= 0) return;
+            var win = OpenPanel("키캡이 부서졌어요...", 760, false);
+            var msg = UI.Label(win, $"광고를 보면 <color=#FFE066>+{lostLevel} {KeycapData.Tier(lostLevel).Name} 키캡</color>을\n되살릴 수 있어요!\n<size=32><color=#B8BEE8>(오늘 {left}번 남음)</color></size>", 42, Color.white);
+            UI.Place(msg.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -210), new Vector2(860, 220));
+            var no = UI.Btn(win, "새로 시작", Palette.Disabled, 42, ClosePanel);
+            UI.Place(no.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 60), new Vector2(400, 150));
+            var ad = UI.Btn(win, "광고 보고\n되살리기!", Palette.Orange, 44, () =>
+                AdService.ShowRewarded(this, panelLayer, () =>
+                {
+                    ClosePanel();
+                    if (data.level != 0) return; // 그 사이 다른 키캡으로 바뀌었으면 취소
+                    data.revivesUsed++;
+                    data.level = lostLevel;
+                    Play(successClip);
+                    if (cap3d != null) cap3d.Spin();
+                    BigResult("부활!", Palette.Yellow);
+                    Toast($"+{lostLevel} 키캡이 돌아왔어요!");
+                    RefreshKeycap();
+                    Save();
+                    RefreshHud();
+                }));
+            UI.Place(ad.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 60), new Vector2(400, 150));
         }
 
         void Fail(string msg)
@@ -693,8 +784,8 @@ namespace KeycapIdle
             lubeBtn.Image.gameObject.SetActive(canLube || data.lube);
             double lubeCost = KeycapData.LubeCost(lv);
             lubeBtn.Label.text = data.lube ? "윤활유 바름\n<size=26>다음 강화 +10%</size>"
-                : $"윤활유 (+10%)\n<size=28>{NumberFormat.Fmt(lubeCost)} TP</size>";
-            lubeBtn.Image.color = data.lube ? Palette.Disabled : (data.points >= lubeCost ? Palette.Blue : KeycapTier.Hex("#3F527F"));
+                : $"윤활유 (+10%)\n<size=28>{NumberFormat.Fmt(lubeCost)} TP 또는 광고</size>";
+            lubeBtn.Image.color = data.lube ? Palette.Disabled : Palette.Blue;
 
             bool danger = lv >= KeycapData.BreakFromLevel && !max;
             shieldBtn.Image.gameObject.SetActive(danger || data.shield);
@@ -867,7 +958,7 @@ namespace KeycapIdle
             var win = OpenPanel("자동 타건기", 620);
             bool max = data.autoLevel >= KeycapData.MaxAutoLevel;
             string desc = max ? "최고 레벨이에요!"
-                : $"1초에 {data.autoLevel}번 → {data.autoLevel + 1}번 자동으로 눌러줘요\n(꺼 둔 동안에도 최대 2시간 모아요)";
+                : $"1초에 {AutoTaps(data.autoLevel)}번 → {AutoTaps(data.autoLevel + 1)}번 자동으로 눌러줘요\n(꺼 둔 동안에도 최대 1시간 모아요)";
             var row = Row(win, -160, $"자동 타건기 Lv.{data.autoLevel}", desc);
             double cost = KeycapData.AutoCost(data.autoLevel);
             string label = max ? "MAX" : NumberFormat.Fmt(cost) + " TP";
@@ -1085,8 +1176,8 @@ namespace KeycapIdle
             var take = UI.Btn(win, "받기", Palette.Blue, 46, () => { ClosePanel(); Claim(earned); });
             UI.Place(take.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 60), new Vector2(400, 150));
 
-            var ad = UI.Btn(win, "광고 보고\n2배 받기!", Palette.Orange, 44, () =>
-                AdService.ShowRewarded(this, panelLayer, () => { ClosePanel(); Claim(earned * 2); }));
+            var ad = UI.Btn(win, "광고 보고\n3배 받기!", Palette.Orange, 44, () =>
+                AdService.ShowRewarded(this, panelLayer, () => { ClosePanel(); Claim(earned * 3); }));
             UI.Place(ad.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 60), new Vector2(400, 150));
         }
     }
