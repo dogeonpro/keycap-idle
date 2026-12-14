@@ -32,7 +32,7 @@ namespace KeycapIdle
         float boostLeft, saveTimer, hudTimer, toastTimer;
 
         AudioSource sfx;
-        AudioClip[] switchClips;
+        AudioClip[][] switchClips; // [축 종류][여러 키 녹음]
         AudioClip successClip, discoverClip, coinClip, errorClip, tickClip, crashClip;
 
         RectTransform effectsLayer, panelLayer, keycapHolder;
@@ -63,9 +63,9 @@ namespace KeycapIdle
             sfx.volume = 0.8f;
             switchClips = new[]
             {
-                SoundSynth.Switch(SwitchType.Red),
-                SoundSynth.Switch(SwitchType.Brown),
-                SoundSynth.Switch(SwitchType.Blue),
+                SoundSynth.SwitchSet(SwitchType.Red),
+                SoundSynth.SwitchSet(SwitchType.Brown),
+                SoundSynth.SwitchSet(SwitchType.Blue),
             };
             successClip = SoundSynth.Notes("success", new[] { 523.25f, 659.25f, 783.99f, 1046.5f }, 0.07f, 0.2f);
             discoverClip = SoundSynth.Notes("discover", new[] { 783.99f, 1046.5f, 1318.5f, 1568f }, 0.09f, 0.3f);
@@ -374,8 +374,15 @@ namespace KeycapIdle
 
         void PlaySwitch(int type = -1)
         {
-            sfx.pitch = UnityEngine.Random.Range(0.93f, 1.07f);
-            sfx.PlayOneShot(switchClips[type < 0 ? data.switchType : type]);
+            sfx.pitch = UnityEngine.Random.Range(0.97f, 1.03f);
+            sfx.PlayOneShot(RandomSwitchClip(type < 0 ? data.switchType : type));
+        }
+
+        /// <summary>같은 축이라도 키마다 소리가 조금씩 달라서, 여러 녹음 중 하나를 골라 틀어요.</summary>
+        AudioClip RandomSwitchClip(int type)
+        {
+            var set = switchClips[Mathf.Clamp(type, 0, switchClips.Length - 1)];
+            return set[UnityEngine.Random.Range(0, set.Length)];
         }
 
         void Play(AudioClip c)
@@ -824,6 +831,10 @@ namespace KeycapIdle
                 });
                 UI.Place(act.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-25, 0), new Vector2(250, 120));
             }
+
+            // 녹음 출처 표기 (CC BY 4.0 조건)
+            var credit = UI.Label(win, "타건음 녹음: Keyboard sounds from Mechvibes (https://mechvibes.com), CC BY 4.0", 24, Palette.SubText);
+            UI.Place(credit.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 190), new Vector2(880, 44));
         }
 
         void OpenCollection()
@@ -910,7 +921,7 @@ namespace KeycapIdle
             Save();
             ClosePanel();
             challenge = TapChallenge.Create(panelLayer,
-                pitch => { sfx.pitch = pitch; sfx.PlayOneShot(switchClips[data.switchType]); },
+                pitch => { sfx.pitch = pitch; sfx.PlayOneShot(RandomSwitchClip(data.switchType)); },
                 () => Play(errorClip),
                 () => Play(tickClip),
                 OnChallengeFinished);

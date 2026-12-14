@@ -3,13 +3,26 @@ using UnityEngine;
 namespace KeycapIdle
 {
     /// <summary>
-    /// 효과음을 코드로 합성합니다 (오디오 파일 없이 동작).
-    /// 정식 출시 땐 실제 녹음한 타건음(.wav)으로 바꾸면 훨씬 좋아집니다.
+    /// 효과음. 타건음은 실제 녹음(Resources/Switches)을 쓰고, 나머지는 코드로 합성합니다.
     /// </summary>
     public static class SoundSynth
     {
         const int SR = 44100;
         static readonly System.Random Rng = new System.Random(7);
+
+        /// <summary>
+        /// 실제 녹음한 축 소리 묶음 (Resources/Switches/red|brown|blue).
+        /// 녹음: Mechvibes 체리 MX 사운드팩, CC BY 4.0 — "Keyboard sounds from Mechvibes (https://mechvibes.com)".
+        /// 파일이 없으면 코드로 합성한 소리 하나를 대신 씁니다.
+        /// </summary>
+        public static AudioClip[] SwitchSet(SwitchType type)
+        {
+            string folder = type == SwitchType.Red ? "red" : type == SwitchType.Brown ? "brown" : "blue";
+            var clips = Resources.LoadAll<AudioClip>("Switches/" + folder);
+            if (clips == null || clips.Length == 0) return new[] { Switch(type) };
+            System.Array.Sort(clips, (a, b) => string.CompareOrdinal(a.name, b.name));
+            return clips;
+        }
 
         public static AudioClip Switch(SwitchType type)
         {

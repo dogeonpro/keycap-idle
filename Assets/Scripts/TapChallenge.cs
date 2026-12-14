@@ -206,7 +206,7 @@ namespace KeycapIdle
                 combo++;
                 bestCombo = Mathf.Max(bestCombo, combo);
                 score += combo >= 20 ? 3 : combo >= 10 ? 2 : 1;
-                onHitSound?.Invoke(1f + Mathf.Min(combo, 20) * 0.02f);
+                onHitSound?.Invoke(1f + Mathf.Min(combo, 20) * 0.01f); // 콤보가 오를수록 살짝 높게
                 NextLit();
             }
             else

@@ -23,7 +23,8 @@ namespace KeycapIdle
         const float CapRestY = 0.36f;  // 스위치 위에 얹힌 높이
         const float PressDepth = 0.1f, PressTime = 0.12f, SpinTime = 0.7f;
 
-        static readonly Color Studio = KeycapTier.Hex("#E7E3DD");    // 스튜디오 바닥색
+        static readonly Color Studio = KeycapTier.Hex("#0E0F15");    // 어두운 쇼케이스 배경색
+        static readonly Color FloorColor = KeycapTier.Hex("#2A2B33"); // 조명이 떨어지는 바닥
         static readonly float[] GrainByTier = { 0.5f, 0.15f, 1f, 0.3f, 0f, 0f, 0.8f, 0.35f, 0.2f, 0f, 0f, 0.1f };
 
         /// <summary>UI에 붙는 카드(둥근 사각형).</summary>
@@ -36,6 +37,7 @@ namespace KeycapIdle
         RenderTexture rt, legendRT;
         Text legendText;
         float pressT, spinT, glow, shake;
+        KeycapFX fx;
         int tierIndex;
         Color baseColor;
 
@@ -64,13 +66,13 @@ namespace KeycapIdle
             glassMat.SetTexture("_LegendTex", legendRT);
 
             // 스튜디오 바닥 (화면을 가득 채우는 큰 판)
-            var floorMat = MakeMat(lit, Studio, 0, 0.12f);
+            var floorMat = MakeMat(lit, FloorColor, 0, 0.62f); // 살짝 광택 있는 검은 무대
             NewPart("Floor", MakeQuad(60f), floorMat, rig);
 
             // 바닥에 닿는 부드러운 그림자
             var blobMat = new Material(blob);
             blobMat.SetTexture("_MainTex", MakeBlobTexture());
-            blobMat.SetFloat("_Strength", 0.55f);
+            blobMat.SetFloat("_Strength", 0.75f);
             var blobT = NewPart("ContactShadow", MakeQuad(1.7f), blobMat, rig);
             blobT.localPosition = new Vector3(0.05f, 0.002f, 0.08f);
             blobT.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -96,8 +98,8 @@ namespace KeycapIdle
             // 카메라: 살짝 위 앞에서 내려다보는 제품 사진 구도
             var camGo = new GameObject("Keycap3D_Camera") { layer = Layer };
             camGo.transform.SetParent(rig, false);
-            camGo.transform.localPosition = new Vector3(0, 2.0f, -3.1f);
-            camGo.transform.LookAt(rig.position + new Vector3(0, 0.45f, 0.1f));
+            camGo.transform.localPosition = new Vector3(0, 2.1f, -3.5f); // 효과가 보이도록 살짝 뒤로
+            camGo.transform.LookAt(rig.position + new Vector3(0, 0.5f, 0.1f));
             cam = camGo.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = Studio;
@@ -111,21 +113,35 @@ namespace KeycapIdle
             rt.Create();
             cam.targetTexture = rt;
 
-            // 조명: 왼쪽 위 메인(부드러운 그림자) + 오른쪽 보조 + 뒤 테두리
-            var key = AddLight(new Vector3(52, 28, 0), new Color(1f, 0.97f, 0.93f), 0.95f);
+            // 조명: 진열장처럼 위에서 내리쬐는 스포트라이트(그림자) + 양옆 뒤에서 테두리를 살리는 빛
+            var spotGo = new GameObject("Keycap3D_Spot") { layer = Layer };
+            spotGo.transform.SetParent(rig, false);
+            spotGo.transform.localPosition = new Vector3(-1.3f, 4.2f, -1.6f);
+            spotGo.transform.LookAt(rig.position + new Vector3(0, 0.3f, 0.1f));
+            var key = spotGo.AddComponent<Light>();
+            key.type = LightType.Spot;
+            key.spotAngle = 46f;
+            key.innerSpotAngle = 20f;
+            key.range = 12f;
+            key.intensity = 5.5f;
+            key.color = new Color(1f, 0.97f, 0.92f);
+            key.cullingMask = 1 << Layer;
+            key.renderMode = LightRenderMode.ForcePixel;
             key.shadows = LightShadows.Soft;
-            key.shadowStrength = 0.55f;
+            key.shadowStrength = 0.75f;
             key.shadowResolution = UnityEngine.Rendering.LightShadowResolution.VeryHigh;
             key.shadowBias = 0.02f;
-            key.shadowNormalBias = 0.2f;
-            AddLight(new Vector3(30, -140, 0), new Color(0.85f, 0.9f, 1f), 0.35f);
-            AddLight(new Vector3(15, 180, 0), Color.white, 0.45f);
+            key.shadowNormalBias = 0.25f;
+            AddLight(new Vector3(18, 150, 0), new Color(0.75f, 0.85f, 1f), 0.55f);   // 오른쪽 뒤 (차가운 테두리)
+            AddLight(new Vector3(18, -150, 0), new Color(1f, 0.9f, 0.8f), 0.4f);    // 왼쪽 뒤 (따뜻한 테두리)
+            AddLight(new Vector3(35, -10, 0), Color.white, 0.18f);                    // 앞쪽 약한 채움 빛
             QualitySettings.shadowDistance = Mathf.Max(QualitySettings.shadowDistance, 12f);
+            QualitySettings.pixelLightCount = Mathf.Max(QualitySettings.pixelLightCount, 4);
 
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.62f, 0.63f, 0.66f);
-            RenderSettings.ambientEquatorColor = new Color(0.55f, 0.54f, 0.53f);
-            RenderSettings.ambientGroundColor = new Color(0.42f, 0.41f, 0.4f);
+            RenderSettings.ambientSkyColor = new Color(0.3f, 0.31f, 0.35f);
+            RenderSettings.ambientEquatorColor = new Color(0.2f, 0.2f, 0.22f);
+            RenderSettings.ambientGroundColor = new Color(0.1f, 0.1f, 0.11f);
             RenderSettings.defaultReflectionMode = UnityEngine.Rendering.DefaultReflectionMode.Custom;
             RenderSettings.customReflectionTexture = MakeEnvironment();
             RenderSettings.reflectionIntensity = 1f;
@@ -148,6 +164,10 @@ namespace KeycapIdle
             vignette.texture = MakeVignette();
             vignette.raycastTarget = false;
             UI.Stretch(vignette.rectTransform);
+
+            // 강화 단계별 효과 (후광, 불티, 링, 플라즈마 번개, 불꽃 오라)
+            var additive = Resources.Load<Shader>("KeycapAdditive");
+            if (additive != null && additive.isSupported) fx = KeycapFX.Create(rig, cam.transform, Layer, additive);
         }
 
         void OnDestroy()
@@ -178,6 +198,7 @@ namespace KeycapIdle
             glow = look.Glow;
 
             RenderLegend(tier.Name);
+            if (fx != null) fx.SetLevel(level);
         }
 
         /// <summary>스위치 종류에 따라 십자 축 색이 바뀜 (적축/갈축/청축).</summary>
@@ -188,7 +209,7 @@ namespace KeycapIdle
         }
 
         public void Press() => pressT = PressTime;
-        public void Spin() => spinT = SpinTime;
+        public void Spin() { spinT = SpinTime; if (fx != null) fx.Pulse(); }
 
         /// <summary>강화 중 덜덜 떨림 세기 (0이면 멈춤).</summary>
         public void SetShake(float amount) => shake = amount;
@@ -327,7 +348,7 @@ namespace KeycapIdle
         static Mesh MakeCapMesh(float bw, float bd, float br, float tw, float td, float tr,
             float height, float dish, float topZ, float fillet, bool withDish)
         {
-            const int seg = 8;
+            const int seg = 14; // 모서리 둥글기 (높을수록 매끈)
             var verts = new List<Vector3>();
             var uvs = new List<Vector2>();
             var tris = new List<int>();
@@ -341,7 +362,7 @@ namespace KeycapIdle
             float waistY = (height - fillet) * 0.55f;
             float waistK = waistY / height;
             rings.Add(Outline(Mathf.Lerp(bw, tw, waistK) + 0.012f, Mathf.Lerp(bd, td, waistK) + 0.012f, Mathf.Lerp(br, tr, waistK), waistY, topZ * waistK, seg));
-            const int F = 4;
+            const int F = 7;
             for (int j = 0; j <= F; j++)
             {
                 float th = j / (float)F * Mathf.PI * 0.5f;
@@ -366,7 +387,7 @@ namespace KeycapIdle
             }
 
             // 윗면 (가운데로 갈수록 오목)
-            const int K = 8;
+            const int K = 12;
             var rim = rings[rings.Count - 1];
             var center = new Vector3(0, height, topZ);
             int start = verts.Count;
@@ -446,8 +467,8 @@ namespace KeycapIdle
             {
                 float u = (x + 0.5f) / s * 2 - 1, v = (y + 0.5f) / s * 2 - 1;
                 float d = Mathf.Sqrt(u * u + v * v) / 1.414f;
-                float a = Mathf.SmoothStep(0.45f, 1f, d) * 0.28f;
-                px[y * s + x] = new Color32(40, 36, 32, (byte)(a * 255));
+                float a = Mathf.SmoothStep(0.35f, 1f, d) * 0.55f;
+                px[y * s + x] = new Color32(0, 0, 0, (byte)(a * 255));
             }
             tex.SetPixels32(px);
             tex.Apply();
@@ -459,8 +480,8 @@ namespace KeycapIdle
         {
             const int s = 64;
             var cube = new Cubemap(s, TextureFormat.RGBA32, false);
-            var ground = new Color(0.62f, 0.6f, 0.57f);
-            var wall = new Color(0.5f, 0.5f, 0.53f);
+            var ground = new Color(0.07f, 0.07f, 0.08f); // 어두운 진열장: 검은 벽 + 밝은 조명판이 반사됨
+            var wall = new Color(0.05f, 0.05f, 0.06f);
             var faces = new[]
             {
                 CubemapFace.PositiveX, CubemapFace.NegativeX, CubemapFace.PositiveY,

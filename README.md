@@ -65,3 +65,6 @@ Unity 6 (6000.7) 프로젝트 · 세로 화면 모바일 · 누르기 + 강화 �
 - 하루 3번 무료 + 광고 보고 1번 더. 최고 점수 저장
 - PC: 숫자 키 1~9(숫자패드 배치) 또는 Q W E / A S D / Z X C
 - 수치 조정: `KeycapData.cs`의 `ChallengeSeconds`, `ChallengeFreePerDay`, `MedalScores`, `MedalMult`
+
+## 출처
+타건음 녹음: Keyboard sounds from Mechvibes (https://mechvibes.com), CC BY 4.0 — 자세한 내용은 [CREDITS.md](CREDITS.md)

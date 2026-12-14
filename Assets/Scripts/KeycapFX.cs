@@ -1,0 +1,552 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace KeycapIdle
+{
+    /// <summary>
+    /// 강화 단계에 따라 키캡 주위가 점점 화려해지는 효과.
+    ///
+    ///  +3  은은한 후광 + 바닥에 번지는 빛 + 키캡을 비추는 색 조명
+    ///  +5  위로 떠오르는 불티(반짝이)
+    ///  +8  바닥에서 도는 에너지 링
+    ///  +11 플라즈마 번개가 키캡에서 튀어나감 (단계가 오를수록 줄기가 많아짐)
+    ///  +14 키캡 주위를 도는 플라즈마 구슬 (꼬리가 남음)
+    ///  +17 키캡을 감싸는 불꽃 오라
+    ///  +20 색이 계속 바뀌는 최고 단계, 모든 효과 최대
+    ///
+    /// 강화 성공(Spin) 때는 바닥에 충격파가 퍼지고 후광이 번쩍해요.
+    /// </summary>
+    public class KeycapFX : MonoBehaviour
+    {
+        int layer;
+        Transform rig, cam;
+        Material haloMat, floorGlowMat, ringMat, shockMat, boltMat, sparkMat, flameMat, wispMat;
+        Transform halo, floorGlow, ring, shock;
+        Light fxLight;
+        ParticleSystem sparks, flames;
+        readonly List<Bolt> bolts = new List<Bolt>();
+        readonly List<Transform> wisps = new List<Transform>();
+        readonly List<TrailRenderer> wispTrails = new List<TrailRenderer>();
+
+        int level = -1;
+        float strength;          // 0~1, 단계에 따라
+        int boltCount, wispCount;
+        Color fxColor = Color.white;
+        float shockT = -1f, flash;
+
+        class Bolt
+        {
+            public LineRenderer outer, core;
+            public float timer;
+        }
+
+        // 키캡 위치·크기 (Keycap3D 좌표계)
+        const float CapTop = 0.9f, CapHalf = 0.5f;
+
+        public static KeycapFX Create(Transform rig, Transform cam, int layer, Shader additive)
+        {
+            var go = new GameObject("KeycapFX") { layer = layer };
+            go.transform.SetParent(rig, false);
+            var fx = go.AddComponent<KeycapFX>();
+            fx.Build(rig, cam, layer, additive);
+            return fx;
+        }
+
+        void Build(Transform rigT, Transform camT, int lyr, Shader additive)
+        {
+            rig = rigT; cam = camT; layer = lyr;
+
+            var glowTex = MakeRadial(128, 1.3f);
+            var sparkTex = MakeRadial(64, 5f);
+            var ringTex = MakeRing(256, 0.78f, 0.035f, true);
+            var shockTex = MakeRing(256, 0.85f, 0.06f, false);
+            var boltTex = MakeBoltTexture();
+
+            haloMat = NewMat(additive, glowTex);
+            floorGlowMat = NewMat(additive, glowTex);
+            ringMat = NewMat(additive, ringTex);
+            shockMat = NewMat(additive, shockTex);
+            boltMat = NewMat(additive, boltTex);
+            sparkMat = NewMat(additive, sparkTex);
+            flameMat = NewMat(additive, glowTex);
+            wispMat = NewMat(additive, boltTex);
+
+            // 후광: 키캡 뒤에서 카메라를 바라보는 큰 빛
+            halo = Quad("Halo", haloMat, 1f, false);
+            halo.localPosition = new Vector3(0, 0.55f, 0.45f);
+
+            // 바닥에 번지는 빛
+            floorGlow = Quad("FloorGlow", floorGlowMat, 1f, true);
+            floorGlow.localPosition = new Vector3(0, 0.004f, 0.05f);
+
+            // 바닥 에너지 링
+            ring = Quad("Ring", ringMat, 2.6f, true);
+            ring.localPosition = new Vector3(0, 0.006f, 0.05f);
+
+            // 강화 성공 충격파
+            shock = Quad("Shock", shockMat, 1f, true);
+            shock.localPosition = new Vector3(0, 0.008f, 0.05f);
+            shock.gameObject.SetActive(false);
+
+            // 키캡을 비추는 색 조명 (효과의 빛이 키캡과 바닥에 실제로 비치게)
+            var lgo = new GameObject("FxLight") { layer = layer };
+            lgo.transform.SetParent(transform, false);
+            lgo.transform.localPosition = new Vector3(0, 1.35f, 1.1f); // 뒤쪽 위: 키캡 테두리와 바닥을 물들임
+            fxLight = lgo.AddComponent<Light>();
+            fxLight.type = LightType.Point;
+            fxLight.range = 4f;
+            fxLight.intensity = 0;
+            fxLight.cullingMask = 1 << layer;
+            fxLight.shadows = LightShadows.None;
+
+            sparks = MakeSparks();
+            flames = MakeFlames();
+        }
+
+        // ───────────────────────── 단계 설정 ─────────────────────────
+
+        public void SetLevel(int lv)
+        {
+            if (lv == level) return;
+            level = lv;
+            strength = lv < 3 ? 0f : Mathf.Clamp01((lv - 2) / 18f);
+            fxColor = ColorFor(lv);
+
+            halo.gameObject.SetActive(lv >= 3);
+            floorGlow.gameObject.SetActive(lv >= 3);
+            ring.gameObject.SetActive(lv >= 8);
+
+            // 불티
+            var em = sparks.emission;
+            em.rateOverTime = lv >= 5 ? Mathf.Lerp(14f, 60f, (lv - 5) / 15f) : 0f;
+            var sm = sparks.main;
+            sm.startSize = new ParticleSystem.MinMaxCurve(0.04f, Mathf.Lerp(0.08f, 0.13f, strength));
+
+            // 불꽃 오라
+            var fe = flames.emission;
+            fe.rateOverTime = lv >= 17 ? Mathf.Lerp(28f, 60f, (lv - 17) / 3f) : 0f;
+
+            // 플라즈마 번개
+            boltCount = lv < 11 ? 0 : lv >= 20 ? 8 : 1 + (lv - 11) * 5 / 8;
+            while (bolts.Count < boltCount) bolts.Add(MakeBolt());
+            for (int i = 0; i < bolts.Count; i++)
+            {
+                bool on = i < boltCount;
+                bolts[i].outer.enabled = bolts[i].core.enabled = on;
+            }
+
+            // 도는 플라즈마 구슬
+            wispCount = lv < 14 ? 0 : lv >= 20 ? 5 : lv >= 17 ? 3 : 2;
+            while (wisps.Count < wispCount) MakeWisp();
+            for (int i = 0; i < wisps.Count; i++)
+            {
+                bool on = i < wispCount;
+                if (wisps[i].gameObject.activeSelf != on)
+                {
+                    wisps[i].gameObject.SetActive(on);
+                    wispTrails[i].Clear();
+                }
+            }
+
+            ApplyColor(fxColor);
+        }
+
+        /// <summary>강화 성공 연출: 충격파 + 번쩍.</summary>
+        public void Pulse()
+        {
+            shockT = 0f;
+            flash = 1f;
+            shock.gameObject.SetActive(true);
+            if (level >= 5) sparks.Emit(20 + level * 3);
+        }
+
+        /// <summary>단계별 효과 색: 하늘색 → 파랑 → 보라 → 분홍 → 금색.</summary>
+        static Color ColorFor(int lv)
+        {
+            if (lv >= 20) return KeycapTier.Hex("#FFC94A");
+            if (lv >= 17) return KeycapTier.Hex("#FF5FB8");
+            if (lv >= 14) return KeycapTier.Hex("#B45CFF");
+            if (lv >= 11) return KeycapTier.Hex("#6F7BFF");
+            if (lv >= 8) return KeycapTier.Hex("#4FA8FF");
+            return KeycapTier.Hex("#5FD8FF");
+        }
+
+        void ApplyColor(Color c)
+        {
+            fxColor = c;
+            var sm = sparks.main;
+            sm.startColor = new ParticleSystem.MinMaxGradient(Color.Lerp(c, Color.white, 0.6f), c);
+            var fm = flames.main;
+            fm.startColor = new ParticleSystem.MinMaxGradient(c, Color.Lerp(c, new Color(1f, 0.55f, 0.2f), 0.35f));
+            fxLight.color = c;
+            foreach (var b in bolts)
+            {
+                b.outer.startColor = b.outer.endColor = c;
+                b.core.startColor = b.core.endColor = Color.Lerp(c, Color.white, 0.8f);
+            }
+            for (int i = 0; i < wispTrails.Count; i++)
+            {
+                wispTrails[i].startColor = Color.Lerp(c, Color.white, 0.5f);
+                wispTrails[i].endColor = new Color(c.r, c.g, c.b, 0f);
+            }
+        }
+
+        // ───────────────────────── 매 프레임 ─────────────────────────
+
+        void LateUpdate()
+        {
+            if (level < 0) return;
+            float t = Time.time, dt = Time.unscaledDeltaTime;
+
+            if (level >= 20) // 최고 단계: 색이 천천히 무지개처럼
+            {
+                var h = Color.HSVToRGB(Mathf.Repeat(t * 0.07f, 1f), 0.65f, 1f);
+                ApplyColor(Color.Lerp(KeycapTier.Hex("#FFC94A"), h, 0.2f + 0.2f * Mathf.Sin(t * 0.5f)));
+            }
+
+            flash = Mathf.Max(0, flash - dt * 2.2f);
+            float pulse = 0.82f + 0.18f * Mathf.Sin(t * 2.6f) + 0.05f * Mathf.Sin(t * 11.3f);
+
+            // 후광 (항상 카메라를 바라봄)
+            float haloAmount = (level >= 3 ? Mathf.Lerp(0.7f, 0.95f, strength) * pulse : 0f) + flash * 0.9f;
+            halo.gameObject.SetActive(haloAmount > 0.001f);
+            if (haloAmount > 0.001f)
+            {
+                halo.rotation = cam.rotation;
+                float size = Mathf.Lerp(2.3f, 3.6f, strength) * (0.95f + 0.05f * pulse) + flash * 1.2f;
+                halo.localScale = new Vector3(size, size, 1);
+                haloMat.SetColor("_Color", Glow(level >= 3 ? fxColor : Color.white, haloAmount));
+            }
+            if (floorGlow.gameObject.activeSelf)
+            {
+                float s = Mathf.Lerp(2.3f, 3.6f, strength);
+                floorGlow.localScale = new Vector3(s, 1, s);
+                floorGlowMat.SetColor("_Color", Glow(fxColor, Mathf.Lerp(0.75f, 0.9f, strength) * pulse + flash * 0.8f));
+            }
+            if (ring.gameObject.activeSelf)
+            {
+                ring.localRotation = Quaternion.Euler(0, t * Mathf.Lerp(25f, 70f, strength), 0);
+                float k = Mathf.Lerp(0.3f, 0.8f, strength) * (0.85f + 0.15f * Mathf.Sin(t * 4f));
+                ringMat.SetColor("_Color", Glow(fxColor, k));
+            }
+
+            // 충격파
+            if (shockT >= 0)
+            {
+                shockT += dt;
+                float k = shockT / 0.6f;
+                if (k >= 1f) { shockT = -1f; shock.gameObject.SetActive(false); }
+                else
+                {
+                    float s = Mathf.Lerp(0.8f, 4.2f, 1 - (1 - k) * (1 - k));
+                    shock.localScale = new Vector3(s, 1, s);
+                    var c = level >= 3 ? fxColor : Color.white;
+                    shockMat.SetColor("_Color", Glow(c, (1 - k) * 1.3f));
+                }
+            }
+
+            // 번개
+            float flicker = 0f;
+            for (int i = 0; i < boltCount; i++)
+            {
+                var b = bolts[i];
+                b.timer -= dt;
+                if (b.timer <= 0)
+                {
+                    b.timer = Random.Range(0.05f, 0.13f);
+                    bool show = Random.value < 0.8f;
+                    b.outer.enabled = b.core.enabled = show;
+                    if (show) Strike(b);
+                }
+                if (b.outer.enabled) flicker += 1f;
+            }
+
+            // 플라즈마 구슬 궤도
+            for (int i = 0; i < wispCount; i++)
+            {
+                float a = t * (2.2f + i * 0.35f) + i * Mathf.PI * 2f / wispCount;
+                float tilt = Mathf.Sin(t * 0.9f + i * 1.7f) * 0.35f;
+                float r = 0.92f + 0.08f * Mathf.Sin(t * 3f + i);
+                wisps[i].localPosition = new Vector3(Mathf.Cos(a) * r, 0.5f + tilt + 0.15f * Mathf.Sin(a * 2f), Mathf.Sin(a) * r * 0.9f);
+            }
+
+            // 효과의 빛이 키캡을 비춤 (번개가 칠 때 깜빡)
+            float li = level < 3 ? 0f : Mathf.Lerp(0.5f, 1.3f, strength) * pulse;
+            li += Mathf.Min(boltCount, 4) * 0.08f * (flicker > 0 ? Random.Range(0.6f, 1.4f) : 0f);
+            fxLight.intensity = li + flash * 1.5f;
+            fxLight.color = level >= 3 ? fxColor : Color.white;
+        }
+
+        /// <summary>번개 한 줄기: 키캡 윗모서리에서 바깥(공중 또는 바닥)으로 지그재그.</summary>
+        void Strike(Bolt b)
+        {
+            float a = Random.Range(0f, Mathf.PI * 2f);
+            var dir = new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a));
+            var start = new Vector3(dir.x * CapHalf * 0.75f, CapTop - Random.Range(0f, 0.25f), dir.z * CapHalf * 0.75f + 0.04f);
+            Vector3 end;
+            float reach = Mathf.Lerp(0.9f, 1.5f, strength);
+            if (Random.value < 0.35f) // 바닥을 때림
+                end = new Vector3(dir.x * Random.Range(0.8f, reach), 0.01f, dir.z * Random.Range(0.8f, reach) + 0.05f);
+            else
+                end = start + dir * Random.Range(0.45f, reach * 0.8f) + Vector3.up * Random.Range(-0.15f, 0.5f);
+
+            const int N = 14;
+            var pts = new Vector3[N];
+            var perp1 = Vector3.Cross(end - start, Vector3.up).normalized;
+            var perp2 = Vector3.Cross(end - start, perp1).normalized;
+            float len = (end - start).magnitude;
+            for (int i = 0; i < N; i++)
+            {
+                float k = i / (N - 1f);
+                float env = Mathf.Sin(k * Mathf.PI); // 양 끝은 고정, 가운데가 가장 크게 흔들림
+                pts[i] = Vector3.Lerp(start, end, k)
+                    + perp1 * Random.Range(-1f, 1f) * len * 0.16f * env
+                    + perp2 * Random.Range(-1f, 1f) * len * 0.12f * env;
+            }
+            b.outer.positionCount = N; b.outer.SetPositions(pts);
+            b.core.positionCount = N; b.core.SetPositions(pts);
+            float w = Mathf.Lerp(0.07f, 0.12f, strength);
+            b.outer.widthMultiplier = w;
+            b.core.widthMultiplier = w * 0.28f;
+        }
+
+        // ───────────────────────── 만들기 ─────────────────────────
+
+        Bolt MakeBolt()
+        {
+            var b = new Bolt { outer = Line("BoltGlow"), core = Line("BoltCore") };
+            b.outer.startColor = b.outer.endColor = fxColor;
+            b.core.startColor = b.core.endColor = Color.white;
+            return b;
+        }
+
+        LineRenderer Line(string name)
+        {
+            var go = new GameObject(name) { layer = layer };
+            go.transform.SetParent(transform, false);
+            var lr = go.AddComponent<LineRenderer>();
+            lr.useWorldSpace = false;
+            lr.sharedMaterial = boltMat;
+            lr.textureMode = LineTextureMode.Stretch;
+            lr.numCapVertices = 2;
+            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            lr.receiveShadows = false;
+            lr.widthCurve = new AnimationCurve(new Keyframe(0, 1f), new Keyframe(0.7f, 0.8f), new Keyframe(1, 0.25f));
+            return lr;
+        }
+
+        void MakeWisp()
+        {
+            var go = new GameObject("Wisp") { layer = layer };
+            go.transform.SetParent(transform, false);
+            var tr = go.AddComponent<TrailRenderer>();
+            tr.sharedMaterial = wispMat;
+            tr.time = 0.4f;
+            tr.minVertexDistance = 0.02f;
+            tr.widthCurve = new AnimationCurve(new Keyframe(0, 0.09f), new Keyframe(1, 0f));
+            tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            tr.receiveShadows = false;
+            tr.textureMode = LineTextureMode.Stretch;
+            // 구슬 머리 (작은 빛 덩어리)
+            var head = Quad("WispHead", sparkMat, 0.22f, false);
+            head.SetParent(go.transform, false);
+            head.localPosition = Vector3.zero;
+            head.gameObject.AddComponent<FaceCamera>().cam = cam;
+            wisps.Add(go.transform);
+            wispTrails.Add(tr);
+        }
+
+        ParticleSystem MakeSparks()
+        {
+            var go = new GameObject("Sparks") { layer = layer };
+            go.transform.SetParent(transform, false);
+            go.transform.localPosition = new Vector3(0, 0.05f, 0.05f);
+            go.transform.localRotation = Quaternion.Euler(-90, 0, 0);
+            var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var m = ps.main;
+            m.loop = true;
+            m.startLifetime = new ParticleSystem.MinMaxCurve(0.9f, 1.8f);
+            m.startSpeed = new ParticleSystem.MinMaxCurve(0.25f, 0.75f);
+            m.startSize = new ParticleSystem.MinMaxCurve(0.025f, 0.05f);
+            m.gravityModifier = -0.04f;
+            m.simulationSpace = ParticleSystemSimulationSpace.Local;
+            m.maxParticles = 300;
+            m.scalingMode = ParticleSystemScalingMode.Hierarchy;
+            var em = ps.emission; em.rateOverTime = 0;
+            var sh = ps.shape;
+            sh.shapeType = ParticleSystemShapeType.Cone; // 바닥 원에서 위로 떠오름
+            sh.angle = 10f;
+            sh.radius = 0.75f;
+            sh.radiusThickness = 0.6f;
+            var col = ps.colorOverLifetime;
+            col.enabled = true;
+            var g = new Gradient();
+            g.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) },
+                new[] { new GradientAlphaKey(0, 0), new GradientAlphaKey(1, 0.12f), new GradientAlphaKey(0.8f, 0.6f), new GradientAlphaKey(0, 1) });
+            col.color = g;
+            var sz = ps.sizeOverLifetime;
+            sz.enabled = true;
+            sz.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0, 1), new Keyframe(1, 0.3f)));
+            var noise = ps.noise;
+            noise.enabled = true;
+            noise.strength = 0.25f;
+            noise.frequency = 1.2f;
+            var r = go.GetComponent<ParticleSystemRenderer>();
+            r.sharedMaterial = sparkMat;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            ps.Play();
+            return ps;
+        }
+
+        ParticleSystem MakeFlames()
+        {
+            var go = new GameObject("Flames") { layer = layer };
+            go.transform.SetParent(transform, false);
+            go.transform.localPosition = new Vector3(0, 0.02f, 0.05f);
+            go.transform.localRotation = Quaternion.Euler(-90, 0, 0);
+            var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var m = ps.main;
+            m.loop = true;
+            m.startLifetime = new ParticleSystem.MinMaxCurve(0.6f, 1.0f);
+            m.startSpeed = new ParticleSystem.MinMaxCurve(0.5f, 1.0f);
+            m.startSize = new ParticleSystem.MinMaxCurve(0.28f, 0.5f);
+            m.startRotation = new ParticleSystem.MinMaxCurve(0, Mathf.PI * 2);
+            m.simulationSpace = ParticleSystemSimulationSpace.Local;
+            m.maxParticles = 200;
+            m.scalingMode = ParticleSystemScalingMode.Hierarchy;
+            var em = ps.emission; em.rateOverTime = 0;
+            var sh = ps.shape;
+            sh.shapeType = ParticleSystemShapeType.Cone;
+            sh.angle = 4f;
+            sh.radius = 0.58f;
+            sh.radiusThickness = 0.15f;
+            var col = ps.colorOverLifetime;
+            col.enabled = true;
+            var g = new Gradient();
+            g.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) },
+                new[] { new GradientAlphaKey(0, 0), new GradientAlphaKey(0.55f, 0.2f), new GradientAlphaKey(0.25f, 0.6f), new GradientAlphaKey(0, 1) });
+            col.color = g;
+            var sz = ps.sizeOverLifetime;
+            sz.enabled = true;
+            sz.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0, 0.6f), new Keyframe(0.4f, 1f), new Keyframe(1, 0.2f)));
+            var vel = ps.velocityOverLifetime;
+            vel.enabled = true;
+            vel.space = ParticleSystemSimulationSpace.Local;
+            vel.orbitalZ = new ParticleSystem.MinMaxCurve(1.2f); // 소용돌이
+            vel.radial = new ParticleSystem.MinMaxCurve(-0.15f);
+            var r = go.GetComponent<ParticleSystemRenderer>();
+            r.sharedMaterial = flameMat;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            ps.Play();
+            return ps;
+        }
+
+        Transform Quad(string name, Material mat, float size, bool flat)
+        {
+            var go = new GameObject(name) { layer = layer };
+            go.transform.SetParent(transform, false);
+            float h = size / 2;
+            var m = new Mesh { name = name };
+            m.vertices = flat
+                ? new[] { new Vector3(-h, 0, -h), new Vector3(-h, 0, h), new Vector3(h, 0, h), new Vector3(h, 0, -h) }
+                : new[] { new Vector3(-h, -h, 0), new Vector3(-h, h, 0), new Vector3(h, h, 0), new Vector3(h, -h, 0) };
+            m.uv = new[] { new Vector2(0, 0), new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0) };
+            m.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+            m.RecalculateBounds();
+            go.AddComponent<MeshFilter>().sharedMesh = m;
+            var r = go.AddComponent<MeshRenderer>();
+            r.sharedMaterial = mat;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            return go.transform;
+        }
+
+        /// <summary>색 × 밝기 (투명도는 텍스처가 정하므로 1로 고정).</summary>
+        static Color Glow(Color c, float k) => new Color(c.r * k, c.g * k, c.b * k, 1f);
+
+        static Material NewMat(Shader s, Texture tex)
+        {
+            var m = new Material(s);
+            m.SetTexture("_MainTex", tex);
+            m.SetColor("_Color", Color.white);
+            return m;
+        }
+
+        // ───────────────────────── 텍스처 (코드로 생성) ─────────────────────────
+
+        static Texture2D MakeRadial(int s, float sharp)
+        {
+            var tex = new Texture2D(s, s, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[s * s];
+            for (int y = 0; y < s; y++)
+            for (int x = 0; x < s; x++)
+            {
+                float u = (x + 0.5f) / s * 2 - 1, v = (y + 0.5f) / s * 2 - 1;
+                float d = Mathf.Clamp01(Mathf.Sqrt(u * u + v * v));
+                float a = Mathf.Exp(-d * d * sharp * 2f) * (1 - d * d);
+                byte b = (byte)(Mathf.Clamp01(a) * 255);
+                px[y * s + x] = new Color32(255, 255, 255, b);
+            }
+            tex.SetPixels32(px);
+            tex.Apply();
+            return tex;
+        }
+
+        /// <summary>링: 가운데 선 + 은은한 번짐, runes면 바깥에 눈금 무늬.</summary>
+        static Texture2D MakeRing(int s, float radius, float width, bool runes)
+        {
+            var tex = new Texture2D(s, s, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[s * s];
+            for (int y = 0; y < s; y++)
+            for (int x = 0; x < s; x++)
+            {
+                float u = (x + 0.5f) / s * 2 - 1, v = (y + 0.5f) / s * 2 - 1;
+                float d = Mathf.Sqrt(u * u + v * v);
+                float ang = Mathf.Atan2(v, u);
+                float line = Mathf.Exp(-Mathf.Pow((d - radius) / width, 2));
+                float glow = Mathf.Exp(-Mathf.Pow((d - radius) / (width * 5f), 2)) * 0.35f;
+                float a = line + glow;
+                if (runes)
+                {
+                    float inner = Mathf.Exp(-Mathf.Pow((d - radius * 0.86f) / (width * 0.5f), 2)) * 0.7f;
+                    float ticks = Mathf.Abs(d - radius * 0.93f) < width * 1.3f && Mathf.Repeat(ang * 24f / Mathf.PI, 2f) < 0.6f ? 0.8f : 0f;
+                    float gaps = Mathf.Repeat(ang * 3f / Mathf.PI, 2f) < 0.15f ? 0.2f : 1f;
+                    a = (line + glow) * gaps + inner + ticks;
+                }
+                if (d > 0.99f) a = 0;
+                px[y * s + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(a) * 255));
+            }
+            tex.SetPixels32(px);
+            tex.Apply();
+            return tex;
+        }
+
+        /// <summary>번개 단면: 가운데가 밝고 가장자리로 갈수록 번짐.</summary>
+        static Texture2D MakeBoltTexture()
+        {
+            const int w = 4, h = 64;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[w * h];
+            for (int y = 0; y < h; y++)
+            {
+                float v = (y + 0.5f) / h * 2 - 1;
+                float a = Mathf.Exp(-v * v * 9f) * 0.75f + Mathf.Exp(-v * v * 60f) * 0.5f;
+                for (int x = 0; x < w; x++) px[y * w + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(a) * 255));
+            }
+            tex.SetPixels32(px);
+            tex.Apply();
+            return tex;
+        }
+    }
+
+    /// <summary>항상 카메라 쪽을 바라보는 판 (빛 덩어리용).</summary>
+    public class FaceCamera : MonoBehaviour
+    {
+        public Transform cam;
+        void LateUpdate() { if (cam != null) transform.rotation = cam.rotation; }
+    }
+}
