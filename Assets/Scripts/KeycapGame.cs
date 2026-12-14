@@ -41,7 +41,10 @@ namespace KeycapIdle
         RectTransform capVisual; // 화면에 보이는 키캡 (흔들기/튕기기 대상)
         Image glow;
         Text pointsText, subText, nameText, hintText, successText, breakText, sellText;
-        UIButton enhanceBtn, sellBtn, shieldBtn, boostBtn;
+        UIButton enhanceBtn, sellBtn, shieldBtn, lubeBtn, boostBtn;
+        GameObject gaugeRoot;
+        RectTransform gaugeFill;
+        Text gaugeText;
         Text toastText;
         CanvasGroup toastGroup;
         GameObject openPanel;
@@ -255,40 +258,47 @@ namespace KeycapIdle
             capVisual.anchoredPosition = Vector2.zero;
 
             int from = data.level;
-            var result = Roll(from);
+            bool guaranteed = data.gauge >= 100f;
+            var result = Roll(from, data.gauge, data.lube);
             bool shieldUsed = false;
             if (result == EnhanceResult.Break && data.shield)
             {
                 result = EnhanceResult.Keep;
                 shieldUsed = true;
             }
+            data.lube = false; // 윤활유는 결과와 상관없이 1번 쓰면 끝
             if (data.shield && from >= KeycapData.BreakFromLevel)
-                data.shield = false; // 위험 구간에서 강화하면 결과와 상관없이 방지권 1회 소모
+                data.shield = false; // 위험 구간에서 강화하면 결과와 상관없이 보호 테이프 1회 소모
 
             switch (result)
             {
                 case EnhanceResult.Success:
                     data.level++;
+                    if (KeycapData.SuccessChance(from) < 1f) data.gauge = 0; // 원래 100%인 단계에선 게이지를 아껴 둠
                     Play(successClip);
                     Punch(-0.18f);
                     if (cap3d != null) cap3d.Spin();
-                    BigResult("강화 성공!", Palette.Green);
+                    BigResult(guaranteed ? "장인의 손길!" : "강화 성공!", guaranteed ? Palette.Yellow : Palette.Green);
+                    if (guaranteed) Toast("장인 게이지가 가득 차서 무조건 성공!");
                     Sparkles();
                     CheckRecord(from);
                     break;
                 case EnhanceResult.Keep:
+                    data.gauge = Mathf.Min(100f, data.gauge + KeycapData.GaugeFillPerFail(from));
                     Play(errorClip);
                     if (shieldUsed)
                     {
-                        BigResult("방지권 발동!", Palette.Purple);
-                        Toast("파괴 방지권이 키캡을 지켜줬어요!");
+                        BigResult("보호 테이프 발동!", Palette.Purple);
+                        Toast("보호 테이프가 키캡을 지켜줬어요!");
                     }
                     else BigResult("강화 실패", Palette.SubText);
+                    if (data.gauge >= 100f) Toast("장인 게이지 가득! 다음 강화는 무조건 성공해요", 2.5f);
                     break;
                 case EnhanceResult.Break:
                     Play(crashClip);
                     data.breakCount++;
                     data.level = 0;
+                    data.gauge = 0;
                     BigResult("파괴...", Palette.Pink);
                     Shards(from);
                     Toast($"+{from} 키캡이 부서졌어요...\n새 플라스틱 키캡으로 다시 도전!", 3f);
@@ -303,9 +313,9 @@ namespace KeycapIdle
             RefreshHud();
         }
 
-        static EnhanceResult Roll(int level)
+        static EnhanceResult Roll(int level, float gauge, bool lube)
         {
-            if (UnityEngine.Random.value < KeycapData.SuccessChance(level)) return EnhanceResult.Success;
+            if (UnityEngine.Random.value < KeycapData.EffectiveChance(level, gauge, lube)) return EnhanceResult.Success;
             if (UnityEngine.Random.value < KeycapData.BreakChanceOnFail(level)) return EnhanceResult.Break;
             return EnhanceResult.Keep;
         }
@@ -346,16 +356,48 @@ namespace KeycapIdle
             Save();
         }
 
+        /// <summary>윤활유: TP로 사서 다음 강화 1번 성공 확률 +10%p.</summary>
+        void OnLube()
+        {
+            if (enhancing) return;
+            if (data.lube) { Toast("윤활유를 이미 발라 뒀어요!\n다음 강화 성공 확률 +10%"); return; }
+            if (!Spend(KeycapData.LubeCost(data.level))) return;
+            data.lube = true;
+            Play(coinClip);
+            Toast("윤활유를 발랐어요!\n다음 강화 성공 확률 +10%");
+            Save();
+            RefreshHud();
+        }
+
+        /// <summary>보호 테이프: TP로 사거나 광고를 보고 받기. 다음 강화 1번 부서지지 않음.</summary>
         void OnShield()
         {
-            if (data.shield) { Toast("이미 파괴 방지권이 있어요!\n다음 강화에서 부서지지 않아요"); return; }
-            AdService.ShowRewarded(this, panelLayer, () =>
+            if (enhancing) return;
+            if (data.shield) { Toast("보호 테이프를 이미 붙여 뒀어요!\n다음 강화에서 부서지지 않아요"); return; }
+            double cost = KeycapData.TapeCost(data.level);
+            var win = OpenPanel("보호 테이프", 760);
+            var info = UI.Label(win, "다음 강화 1번은 실패해도 <color=#C9A8FF>부서지지 않아요</color>.\n(+15부터 부서질 수 있어요)", 36, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
+            UI.Place(info.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -190), new Vector2(860, 140));
+
+            var buy = UI.Btn(win, $"TP로 사기\n<size=34>{NumberFormat.Fmt(cost)} TP</size>", data.points >= cost ? Palette.Purple : Palette.Disabled, 40, () =>
             {
-                data.shield = true;
-                Play(discoverClip);
-                Toast("파괴 방지권 획득!\n다음 강화 1번은 부서지지 않아요");
-                RefreshHud();
+                if (!Spend(cost)) return;
+                GetTape("보호 테이프를 붙였어요!\n다음 강화 1번은 부서지지 않아요");
             });
+            UI.Place(buy.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(-215, -390), new Vector2(410, 150));
+            var ad = UI.Btn(win, "광고 보고\n<size=34>무료로 받기</size>", KeycapTier.Hex("#7A55C8"), 40, () =>
+                AdService.ShowRewarded(this, panelLayer, () => GetTape("보호 테이프 획득!\n다음 강화 1번은 부서지지 않아요")));
+            UI.Place(ad.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(215, -390), new Vector2(410, 150));
+        }
+
+        void GetTape(string msg)
+        {
+            ClosePanel();
+            data.shield = true;
+            Play(discoverClip);
+            Toast(msg);
+            Save();
+            RefreshHud();
         }
 
         void OnBoost()
@@ -532,8 +574,21 @@ namespace KeycapIdle
             sellText = UI.Label(box, "", 40, Palette.Yellow, TextAnchor.MiddleRight);
             UI.Place(sellText.rectTransform, new Vector2(1, 0.5f), new Vector2(-40, 0), new Vector2(380, 140));
 
-            shieldBtn = UI.Btn(root, "", Palette.Purple, 38, OnShield);
-            UI.Place(shieldBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0, -350), new Vector2(1000, 105));
+            // 장인 게이지 (실패할수록 차오름, 가득 차면 무조건 성공)
+            var gaugeBg = UI.Img(root, Palette.Socket, true, 1f).rectTransform;
+            UI.Place(gaugeBg, new Vector2(0.5f, 0.5f), new Vector2(0, -322), new Vector2(1000, 52));
+            gaugeRoot = gaugeBg.gameObject;
+            gaugeFill = UI.Img(gaugeBg, Palette.Orange, true, 1f).rectTransform;
+            UI.Anchors(gaugeFill, 0, 0, 0, 1);
+            gaugeFill.offsetMin = gaugeFill.offsetMax = Vector2.zero;
+            gaugeText = UI.Label(gaugeBg, "", 28, Color.white);
+            UI.Stretch(gaugeText.rectTransform);
+
+            // 강화 도우미 아이템: 윤활유(성공 +10%), 보호 테이프(파괴 방지)
+            lubeBtn = UI.Btn(root, "", Palette.Blue, 32, OnLube);
+            UI.Place(lubeBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(-255, -425), new Vector2(490, 110));
+            shieldBtn = UI.Btn(root, "", Palette.Purple, 32, OnShield);
+            UI.Place(shieldBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(255, -425), new Vector2(490, 110));
         }
 
         void BuildBottom(RectTransform root)
@@ -598,11 +653,19 @@ namespace KeycapIdle
             hintText.text = $"키캡을 눌러 TP 모으기!  (한 번에 +{NumberFormat.Fmt(TapGain)})";
 
             bool max = lv >= KeycapData.MaxLevel;
-            successText.text = max ? "최고 단계 달성!" : $"성공 확률 {NumberFormat.Percent(KeycapData.SuccessChance(lv))}";
-            float brk = KeycapData.BreakChanceTotal(lv);
+            float chance = KeycapData.EffectiveChance(lv, data.gauge, data.lube);
+            float baseChance = KeycapData.SuccessChance(lv);
+            if (max) successText.text = "최고 단계 달성!";
+            else if (data.gauge >= 100f) successText.text = "<color=#FFE066>성공 확률 100% (장인!)</color>";
+            else if (chance > baseChance + 0.001f)
+                successText.text = $"성공 확률 {NumberFormat.Percent(chance)} <size=30><color=#B8BEE8>(기본 {NumberFormat.Percent(baseChance)})</color></size>";
+            else successText.text = $"성공 확률 {NumberFormat.Percent(chance)}";
+
+            float brk = KeycapData.BreakChanceTotal(lv, data.gauge, data.lube);
             if (max) breakText.text = "더 이상 강화할 수 없어요";
+            else if (chance >= 1f && lv >= KeycapData.BreakFromLevel) breakText.text = "<color=#FFE066>이번엔 무조건 성공해요!</color>";
             else if (brk <= 0) breakText.text = $"실패해도 안 부서져요 (+{KeycapData.BreakFromLevel}부터 위험!)";
-            else if (data.shield) breakText.text = $"<color=#C9A8FF>파괴 확률 {NumberFormat.Percent(brk)} → 방지권이 막아줘요</color>";
+            else if (data.shield) breakText.text = $"<color=#C9A8FF>파괴 확률 {NumberFormat.Percent(brk)} → 보호 테이프가 막아줘요</color>";
             else breakText.text = $"<color=#FF7BA8>파괴 확률 {NumberFormat.Percent(brk)}</color>";
             sellText.text = $"판매가\n{NumberFormat.Fmt(KeycapData.SellPrice(lv))} TP";
 
@@ -612,9 +675,31 @@ namespace KeycapIdle
             sellBtn.Label.text = $"판매하기\n<size=36>+{NumberFormat.Fmt(KeycapData.SellPrice(lv))}</size>";
             sellBtn.Image.color = enhancing ? Palette.Disabled : Palette.Green;
 
+            // 장인 게이지
+            bool showGauge = !max && (baseChance < 1f || data.gauge > 0);
+            gaugeRoot.SetActive(showGauge);
+            if (showGauge)
+            {
+                gaugeFill.anchorMax = new Vector2(Mathf.Clamp01(data.gauge / 100f), 1);
+                gaugeFill.GetComponent<Image>().color = data.gauge >= 100f ? Palette.Yellow : Palette.Orange;
+                gaugeText.color = data.gauge >= 100f ? KeycapTier.Hex("#3D2A05") : Color.white;
+                gaugeText.text = data.gauge >= 100f
+                    ? "장인 게이지 가득! 다음 강화는 무조건 성공"
+                    : $"장인 게이지 {Mathf.FloorToInt(data.gauge)}%  <size=24>(실패할수록 차요, 가득 차면 무조건 성공)</size>";
+            }
+
+            // 강화 도우미 아이템
+            bool canLube = !max && baseChance < 1f;
+            lubeBtn.Image.gameObject.SetActive(canLube || data.lube);
+            double lubeCost = KeycapData.LubeCost(lv);
+            lubeBtn.Label.text = data.lube ? "윤활유 바름\n<size=26>다음 강화 +10%</size>"
+                : $"윤활유 (+10%)\n<size=28>{NumberFormat.Fmt(lubeCost)} TP</size>";
+            lubeBtn.Image.color = data.lube ? Palette.Disabled : (data.points >= lubeCost ? Palette.Blue : KeycapTier.Hex("#3F527F"));
+
             bool danger = lv >= KeycapData.BreakFromLevel && !max;
             shieldBtn.Image.gameObject.SetActive(danger || data.shield);
-            shieldBtn.Label.text = data.shield ? "파괴 방지권 보유 중 (다음 강화 1회)" : "광고 보고 파괴 방지권 받기";
+            shieldBtn.Label.text = data.shield ? "보호 테이프 붙임\n<size=26>다음 강화 파괴 방지</size>"
+                : $"보호 테이프\n<size=28>{NumberFormat.Fmt(KeycapData.TapeCost(lv))} TP 또는 광고</size>";
             shieldBtn.Image.color = data.shield ? Palette.Disabled : Palette.Purple;
 
             ResetChallengeDay();
@@ -893,7 +978,7 @@ namespace KeycapIdle
                 var name = UI.Label(row, $"<color={MedalColor(m)}>{KeycapData.MedalNames[m]}</color>  {KeycapData.MedalScores[m]}점 이상", 38, Color.white, TextAnchor.MiddleLeft);
                 UI.Place(name.rectTransform, new Vector2(0, 0.5f), new Vector2(30, 0), new Vector2(460, 90));
                 string reward = $"{NumberFormat.Fmt(KeycapData.ChallengeReward(KeycapData.MedalScores[m], data.bestLevel))} TP~";
-                if (m == 3) reward += "\n<size=28>+ 파괴 방지권</size>";
+                if (m == 3) reward += "\n<size=28>+ 보호 테이프</size>";
                 var r = UI.Label(row, reward, 36, Palette.Yellow, TextAnchor.MiddleRight);
                 UI.Place(r.rectTransform, new Vector2(1, 0.5f), new Vector2(-30, 0), new Vector2(360, 100));
             }
@@ -953,7 +1038,7 @@ namespace KeycapIdle
             UI.Place(m.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -330), new Vector2(860, 80));
             UI.BestFit(m, 24);
             string rewardLine = $"<color=#FFE066>+{NumberFormat.Fmt(reward)} TP</color>";
-            if (shieldGot) rewardLine += "\n<color=#C9A8FF>+ 파괴 방지권</color>";
+            if (shieldGot) rewardLine += "\n<color=#C9A8FF>+ 보호 테이프</color>";
             var r = UI.Label(win, rewardLine, 50, Color.white);
             UI.Place(r.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -430), new Vector2(860, 160));
 

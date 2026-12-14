@@ -82,24 +82,49 @@ namespace KeycapIdle
         // 강화 단계(+0 ~ +20) → 외형 단계(Tiers 인덱스)
         static readonly int[] TierOfLevel = { 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 9, 10, 11, 11 };
 
-        // +N → +N+1 성공 확률(%)
-        static readonly int[] SuccessRate = { 100, 95, 90, 85, 80, 70, 65, 60, 55, 50, 45, 40, 35, 30, 25, 20, 15, 12, 10, 7 };
+        // +N → +N+1 기본 성공 확률(%)
+        static readonly int[] SuccessRate = { 100, 100, 95, 95, 90, 85, 80, 75, 70, 65, 60, 55, 50, 45, 40, 40, 36, 32, 28, 25 };
 
-        /// <summary>이 단계부터 실패하면 부서질 수 있음.</summary>
-        public const int BreakFromLevel = 10;
+        /// <summary>
+        /// 실패했을 때: 단계는 그대로. +15부터는 낮은 확률로 부서짐.
+        /// (실패하면 한 단계 내려가는 규칙도 시험해 봤지만, 계속 미끄러져서 +20까지 수백 번이 걸려 뺐어요)
+        /// </summary>
+        public const int BreakFromLevel = 15;
+        static readonly int[] BreakOnFailRate = { 15, 18, 22, 26, 30 }; // +15~+19, 실패했을 때 중에서(%)
 
         public static int TierIndex(int level) => TierOfLevel[Mathf.Clamp(level, 0, MaxLevel)];
         public static KeycapTier Tier(int level) => Tiers[TierIndex(level)];
         public static string FullName(int level) => $"+{level} {Tier(level).Name} 키캡";
 
+        /// <summary>기본 성공 확률 (게이지·윤활유 보너스 제외).</summary>
         public static float SuccessChance(int level) => level >= MaxLevel ? 0 : SuccessRate[level] / 100f;
 
         /// <summary>강화 실패 시 부서질 확률 (실패했을 때 중에서).</summary>
         public static float BreakChanceOnFail(int level) =>
-            level < BreakFromLevel ? 0f : Mathf.Min(0.7f, 0.35f + 0.03f * (level - BreakFromLevel));
+            level < BreakFromLevel || level >= MaxLevel ? 0f : BreakOnFailRate[level - BreakFromLevel] / 100f;
+
+        // ── 장인 게이지: 실패할수록 차오르고, 가득 차면(100) 다음 강화는 무조건 성공 ──
+        public const float GaugeMaxBonus = 0.25f; // 게이지가 꽉 차기 직전 최대 +25%p
+
+        /// <summary>실패 1번에 차는 게이지(%). 어려운 단계일수록 조금씩 차지만 최소 15% (7번 실패하면 무조건 성공).</summary>
+        public static float GaugeFillPerFail(int level) => Mathf.Max(15f, Mathf.Round(SuccessChance(level) * 80f));
+
+        // ── 강화 도우미 아이템 (TP로 구매, 1개씩 보유) ──
+        public const float LubeBonus = 0.10f; // 윤활유: 다음 강화 성공 확률 +10%p
+        public static double LubeCost(int level) => Math.Ceiling(EnhanceCost(level) * 1.0);
+        public static double TapeCost(int level) => Math.Ceiling(EnhanceCost(level) * 4);
+
+        /// <summary>게이지·윤활유까지 더한 실제 성공 확률.</summary>
+        public static float EffectiveChance(int level, float gauge, bool lube)
+        {
+            if (level >= MaxLevel) return 0;
+            if (gauge >= 100f) return 1f;
+            return Mathf.Min(1f, SuccessChance(level) + GaugeMaxBonus * gauge / 100f + (lube ? LubeBonus : 0f));
+        }
 
         /// <summary>전체 기준 파괴 확률 (화면 표시용).</summary>
-        public static float BreakChanceTotal(int level) => (1 - SuccessChance(level)) * BreakChanceOnFail(level);
+        public static float BreakChanceTotal(int level, float gauge = 0, bool lube = false) =>
+            (1 - EffectiveChance(level, gauge, lube)) * BreakChanceOnFail(level);
 
         public static double EnhanceCost(int level) => Math.Ceiling(10 * Math.Pow(1.6, level));
         public static double SellPrice(int level) => level <= 0 ? 5 : Math.Ceiling(20 * Math.Pow(1.75, level));
@@ -145,7 +170,9 @@ namespace KeycapIdle
         public int level;
         public int bestLevel;
         public int autoLevel;
-        public bool shield;          // 다음 강화 1회 파괴 방지
+        public bool shield;          // 보호 테이프: 다음 강화 1회 파괴 방지
+        public bool lube;            // 윤활유: 다음 강화 성공 확률 +10%p
+        public float gauge;          // 장인 게이지 0~100 (실패할수록 참, 성공/파괴하면 0)
         public int switchType;
         public bool[] ownedSwitch;
         public long lastSaveTicks;
@@ -184,6 +211,8 @@ namespace KeycapIdle
             switchType = Mathf.Clamp(switchType, 0, 2);
             if (!ownedSwitch[switchType]) switchType = 0;
             if (double.IsNaN(points) || points < 0) points = 0;
+            if (float.IsNaN(gauge)) gauge = 0;
+            gauge = Mathf.Clamp(gauge, 0f, 100f);
         }
     }
 
