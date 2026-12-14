@@ -373,17 +373,25 @@ namespace KeycapIdle
 
             // 윤활유
             double lubeCost = KeycapData.LubeCost(lv);
+            // 성공 확률이 이미 100%면(낮은 단계, 장인 게이지 가득) 윤활유를 못 사요
+            bool already100 = !max && KeycapData.EffectiveChance(lv, data.gauge, false) >= 1f;
             var r1 = Row(win, -160, "윤활유", data.lube ? "<color=#7FD0FF>발라 둠!</color> 다음 강화 성공 +10%"
+                : already100 ? "지금은 성공 확률이 이미\n<color=#7FD0FF>100%</color>예요"
                 : "다음 강화 1번 성공 확률 +10%", 420);
-            StoreButtons(r1, data.lube || max, lubeCost, Palette.Blue, () => GetLube(), () => GetLube());
+            StoreButtons(r1, data.lube || max, lubeCost, Palette.Blue, () => GetLube(), () => GetLube(),
+                already100 ? "이미 100%" : null, "지금은 성공 확률이 이미 100%라\n윤활유가 필요 없어요!");
 
-            // 보호 테이프
+            // 보호 테이프: 부서질 수 있는 단계(+15)부터 살 수 있어요
             double tapeCost = KeycapData.TapeCost(lv);
+            bool tapeLocked = lv < KeycapData.BreakFromLevel;
+            string from = $"+{KeycapData.BreakFromLevel}";
             var r2 = Row(win, -380, "보호 테이프", data.shield ? "<color=#C9A8FF>붙여 둠!</color> 다음 강화 파괴 방지"
-                : $"다음 강화 1번 부서지지 않아요\n(+{KeycapData.BreakFromLevel}부터 부서질 수 있어요)", 420);
+                : tapeLocked ? $"<color=#C9A8FF>{from}</color>부터 살 수 있어요\n(그 전에는 부서지지 않아요)"
+                : "다음 강화 1번 부서지지 않아요", 420);
             StoreButtons(r2, data.shield || max, tapeCost, Palette.Purple,
                 () => GetTape("보호 테이프를 붙였어요!\n다음 강화 1번은 부서지지 않아요"),
-                () => GetTape("보호 테이프 획득!\n다음 강화 1번은 부서지지 않아요"));
+                () => GetTape("보호 테이프 획득!\n다음 강화 1번은 부서지지 않아요"),
+                tapeLocked ? from + "부터" : null, $"보호 테이프는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요");
 
             // TP 꾸러미 (광고만)
             double reward = KeycapData.TpAdReward(lv);
@@ -408,8 +416,15 @@ namespace KeycapIdle
         }
 
         /// <summary>상점 한 줄의 [TP로 사기] [광고 보고] 두 버튼.</summary>
-        void StoreButtons(RectTransform row, bool owned, double cost, Color color, Action onBuy, Action onAd)
+        void StoreButtons(RectTransform row, bool owned, double cost, Color color, Action onBuy, Action onAd,
+            string lockedLabel = null, string lockedMsg = null)
         {
+            if (!owned && lockedLabel != null)
+            {
+                var locked = UI.Btn(row, lockedLabel, Palette.Disabled, 30, () => { Play(errorClip); Toast(lockedMsg); });
+                UI.Place(locked.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(390, 130));
+                return;
+            }
             if (owned)
             {
                 var done = UI.Btn(row, data.level >= KeycapData.MaxLevel ? "필요 없음" : "가지고 있어요", Palette.Disabled, 30, () => { });
@@ -794,7 +809,7 @@ namespace KeycapIdle
             }
 
             // 강화 도우미 아이템
-            bool canLube = !max && baseChance < 1f;
+            bool canLube = !max && chance < 1f;
             lubeBtn.Image.gameObject.SetActive(canLube || data.lube);
             double lubeCost = KeycapData.LubeCost(lv);
             lubeBtn.Label.text = data.lube ? "윤활유 바름\n<size=26>다음 강화 +10%</size>"
