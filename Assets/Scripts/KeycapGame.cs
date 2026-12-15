@@ -38,7 +38,7 @@ namespace KeycapIdle
         long shownWhole = -1;
         float pointsPop;         // 누를 때 TP 숫자가 살짝 커졌다 돌아옴
 
-        AudioSource sfx;
+        AudioSource sfx, music;
         AudioClip[][] switchClips; // [축 종류][여러 키 녹음]
         AudioClip successClip, discoverClip, coinClip, errorClip, tickClip, crashClip;
 
@@ -89,7 +89,8 @@ namespace KeycapIdle
 
             Load();
             InitPurchases();
-            AudioListener.volume = data.soundOff ? 0f : 1f;
+            sfx.mute = data.soundOff;
+            StartMusic();
             Haptics.Off = data.vibeOff;
             BuildUI();
             RefreshKeycap();
@@ -108,6 +109,7 @@ namespace KeycapIdle
             if (boostLeft > 0) boostLeft = Mathf.Max(0, boostLeft - dt);
             ApplySafeArea();
             UpdateEventBubble(dt);
+            UpdatePassBadge(dt);
             UpdateBoostFire(dt);
             data.points += AutoRate() * dt;
 
@@ -502,6 +504,7 @@ namespace KeycapIdle
                 int t = i;
                 var tb = UI.Btn(win, tabNames[i], i == tab ? Palette.Orange : Palette.Row, 34, () => { if (storeTab != t) ShowStoreTab(t); });
                 UI.Place(tb.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(-290 + i * 290, -140), new Vector2(280, 90));
+                if (i == 2 && !data.adPass) TabTag(tb.Image.rectTransform, "추천");
             }
 
             if (tab == 0) BuildToolsTab(win);
@@ -522,6 +525,7 @@ namespace KeycapIdle
             IAPService.OnOwned += OnProductOwned;
             IAPService.OnFailed += OnPurchaseFailed;
             IAPService.OnChanged += OnPurchaseChanged;
+            AdService.Watched += OnAdWatched;
             IAPService.Init();
         }
 
@@ -530,6 +534,7 @@ namespace KeycapIdle
             IAPService.OnOwned -= OnProductOwned;
             IAPService.OnFailed -= OnPurchaseFailed;
             IAPService.OnChanged -= OnPurchaseChanged;
+            AdService.Watched -= OnAdWatched;
         }
 
         void OnProductOwned(string id)
@@ -597,6 +602,16 @@ namespace KeycapIdle
             var restore = UI.Btn(win, "예전에 샀어요 (다시 받기)", Palette.Row, 30, () =>
                 IAPService.Restore(ok => Toast(ok ? (data.adPass ? "광고 패스가 이미 있어요!" : "산 기록을 찾고 있어요.\n있으면 곧 들어와요!") : "다시 받기를 하지 못했어요.\n잠시 뒤 다시 해 보세요")));
             UI.Place(restore.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -1140), new Vector2(520, 90));
+        }
+
+        /// <summary>탭 버튼 오른쪽 위 작은 빨간 딱지.</summary>
+        static void TabTag(RectTransform tab, string text)
+        {
+            var tag = UI.Img(tab, KeycapTier.Hex("#E8404E"), true, 0.8f).rectTransform;
+            UI.Place(tag, new Vector2(1, 1), new Vector2(10, 22), new Vector2(96, 46));
+            tag.GetComponent<Image>().raycastTarget = false;
+            var t = UI.Label(tag, text, 26, Color.white);
+            UI.Stretch(t.rectTransform);
         }
 
         RectTransform StoreRow(RectTransform win, int index, string icon, string title, string desc)
@@ -998,11 +1013,12 @@ namespace KeycapIdle
             var yes = UI.Btn(win, "초기화", Palette.Pink, 44, () =>
             {
                 ClosePanel();
-                bool soundOff = data.soundOff, vibeOff = data.vibeOff, pass = data.adPass;
+                bool soundOff = data.soundOff, vibeOff = data.vibeOff, musicOff = data.musicOff, pass = data.adPass;
                 PlayerPrefs.DeleteKey(SaveKey);
                 data = SaveData.NewGame();
                 data.soundOff = soundOff;
                 data.vibeOff = vibeOff;
+                data.musicOff = musicOff;
                 data.adPass = pass; // 산 상품은 초기화해도 그대로
                 boostLeft = 0;
                 Save();
@@ -1013,22 +1029,50 @@ namespace KeycapIdle
             UI.Place(yes.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 60), new Vector2(400, 150));
         }
 
+        // ───────────────────────── 배경음악 ─────────────────────────
+        // 곡은 MusicSynth 가 코드로 만들어요. 만드는 동안 화면이 멈추지 않게 다른 스레드에서.
+        void StartMusic()
+        {
+            music = gameObject.AddComponent<AudioSource>();
+            music.playOnAwake = false;
+            music.loop = true;
+            music.volume = 0.32f;
+            music.mute = data.musicOff;
+            StartCoroutine(LoadMusic());
+        }
+
+        System.Collections.IEnumerator LoadMusic()
+        {
+            var job = System.Threading.Tasks.Task.Run(MusicSynth.Render);
+            while (!job.IsCompleted) yield return null;
+            if (job.IsFaulted || music == null) yield break;
+            music.clip = MusicSynth.Clip(job.Result);
+            music.Play();
+        }
+
         // ───────────────────────── 설정 창 ─────────────────────────
 
         void OpenSettings()
         {
             if (challenge != null) return;
-            var win = OpenPanel("설정", 1180);
+            var win = OpenPanel("설정", 1400);
 
             SettingRow(win, 0, "효과음", "키캡 소리, 강화 소리", !data.soundOff, () =>
             {
                 data.soundOff = !data.soundOff;
-                AudioListener.volume = data.soundOff ? 0f : 1f;
+                sfx.mute = data.soundOff;
                 if (!data.soundOff) Play(coinClip);
                 Save();
                 OpenSettings();
             });
-            SettingRow(win, 1, "진동", "누를 때 톡, 강화할 때 톡톡", !data.vibeOff, () =>
+            SettingRow(win, 1, "배경음악", "잔잔한 게임 음악", !data.musicOff, () =>
+            {
+                data.musicOff = !data.musicOff;
+                if (music != null) music.mute = data.musicOff;
+                Save();
+                OpenSettings();
+            });
+            SettingRow(win, 2, "진동", "누를 때 톡, 강화할 때 톡톡", !data.vibeOff, () =>
             {
                 data.vibeOff = !data.vibeOff;
                 Haptics.Off = data.vibeOff;
@@ -1039,7 +1083,7 @@ namespace KeycapIdle
 
             // 광고 패스
             var row = UI.Img(win, Palette.Row).rectTransform;
-            UI.Place(row, new Vector2(0.5f, 1), new Vector2(0, -150 - 2 * 205), new Vector2(860, 185));
+            UI.Place(row, new Vector2(0.5f, 1), new Vector2(0, -150 - 3 * 205), new Vector2(860, 185));
             var ic = IconImage(row, "adpass");
             UI.Place(ic.rectTransform, new Vector2(0, 0.5f), new Vector2(20, 0), new Vector2(140, 140));
             var t = UI.Label(row, "광고 패스", 40, Color.white, TextAnchor.MiddleLeft);
@@ -1055,10 +1099,10 @@ namespace KeycapIdle
 
             var restore = UI.Btn(win, "예전에 산 것 다시 받기", Palette.Row, 32, () =>
                 IAPService.Restore(ok => Toast(ok ? (data.adPass ? "광고 패스가 이미 있어요!" : "산 기록을 찾고 있어요.\n있으면 곧 들어와요!") : "다시 받기를 하지 못했어요.\n잠시 뒤 다시 해 보세요")));
-            UI.Place(restore.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -780), new Vector2(600, 100));
+            UI.Place(restore.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -985), new Vector2(600, 100));
 
             var ver = UI.Label(win, $"키캡키우기 v{Application.version}", 28, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
-            UI.Place(ver.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -905), new Vector2(800, 44));
+            UI.Place(ver.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -1110), new Vector2(800, 44));
         }
 
         /// <summary>설정 한 줄: 이름, 설명, [켜짐/꺼짐] 버튼.</summary>
@@ -1135,6 +1179,88 @@ namespace KeycapIdle
             UI.Place(eventBubble, new Vector2(0.5f, 0.5f), new Vector2(300, 500), new Vector2(210, 100));
             UI.AddOutline(eventBtn.Image, 4f);
             eventBubble.gameObject.SetActive(false);
+
+            BuildPassBadge(root);
+        }
+
+        // ───────────────────────── 광고 패스 아이콘 (메인 화면) ─────────────────────────
+        // 다른 게임들처럼 "광고 제거" 상품은 메인 화면에 늘 보이게: 키캡 화면 왼쪽 위 금색 티켓.
+        // 누르면 상점의 광고 패스 탭이 열려요. 사면 사라져요.
+        RectTransform passBadge;
+        float passWiggle = 3f;
+
+        void BuildPassBadge(RectTransform root)
+        {
+            var b = UI.Btn(root, "", KeycapTier.Hex("#E0A82E"), 26, () => ShowStoreTab(2));
+            passBadge = b.Image.rectTransform;
+            UI.Place(passBadge, new Vector2(0.5f, 0.5f), new Vector2(-318, 492), new Vector2(160, 150));
+            UI.AddOutline(b.Image, 4f);
+            var ic = IconImage(passBadge, "adpass");
+            UI.Place(ic.rectTransform, new Vector2(0.5f, 1), new Vector2(0, 4), new Vector2(118, 104));
+            b.Label.text = "광고 패스";
+            b.Label.fontSize = 28;
+            b.Label.alignment = TextAnchor.LowerCenter;
+            b.Label.rectTransform.offsetMin = new Vector2(4, 16);
+            UI.AddOutline(b.Label, 2f);
+            passBadge.gameObject.SetActive(!data.adPass);
+        }
+
+        void UpdatePassBadge(float dt)
+        {
+            if (passBadge == null) return;
+            bool show = !data.adPass && challenge == null;
+            if (passBadge.gameObject.activeSelf != show) passBadge.gameObject.SetActive(show);
+            if (!show) return;
+            // 통통 숨 쉬고, 4초마다 살짝 흔들려요 (눈에 띄게, 너무 시끄럽지는 않게)
+            float s = 1f + 0.04f * Mathf.Sin(Time.unscaledTime * 3f);
+            passBadge.localScale = new Vector3(s, s, 1);
+            passWiggle -= dt;
+            if (passWiggle < 0) passWiggle = 4f;
+            float w = passWiggle > 3.4f ? Mathf.Sin((4f - passWiggle) * 40f) * 9f * (passWiggle - 3.4f) / 0.6f : 0f;
+            passBadge.localRotation = Quaternion.Euler(0, 0, -6f + w);
+            if (passOfferWait > 0 && openPanel == null && !enhancing && !AdService.IsShowing)
+            {
+                passOfferWait -= dt;
+                if (passOfferWait <= 0) OpenPassOffer();
+            }
+        }
+
+        // ───────────────────────── 광고 패스 권하기 (하루 한 번) ─────────────────────────
+        // 광고를 3번 끝까지 보면, 보상을 받은 뒤 조용히 한 번 권해요. 하루에 한 번만.
+        const int PassOfferAds = 3;
+        int adsWatched;
+        float passOfferWait;
+
+        void OnAdWatched()
+        {
+            adsWatched++;
+            if (data.adPass || adsWatched < PassOfferAds || data.passOfferDay == Today) return;
+            passOfferWait = 1.6f; // 보상 알림을 먼저 보고 나서
+        }
+
+        void OpenPassOffer()
+        {
+            if (data.adPass || challenge != null) return;
+            data.passOfferDay = Today;
+            Save();
+            var win = OpenPanel("광고 없이 바로 받을래요?", 1060, false);
+            passPanel = openPanel;
+            var ic = IconImage(win, "adpass");
+            UI.Place(ic.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -150), new Vector2(220, 220));
+            var body = UI.Label(win,
+                $"오늘 광고를 <color=#FFE066>{adsWatched}번</color> 봤어요!\n" +
+                "광고 패스가 있으면 기다리지 않고\n보상을 <color=#FFE066>바로</color> 받아요\n\n" +
+                "<color=#5FE0A0>한 번만 사면 계속!</color>\n<size=30><color=#B8BEE8>매달 나가는 돈이 없어요</color></size>",
+                40, Color.white, TextAnchor.UpperCenter, FontStyle.Normal);
+            UI.Place(body.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -390), new Vector2(860, 330));
+
+            string price = IAPService.AdPassPrice ?? "가격 확인 중...";
+            bool can = IAPService.Ready && !IAPService.Busy;
+            var buy = UI.Btn(win, $"사기\n<size=32>{price}</size>", can ? Palette.Green : Palette.Disabled, 46,
+                () => { if (!IAPService.Busy) IAPService.BuyAdPass(this, panelLayer); });
+            UI.Place(buy.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(170, 60), new Vector2(480, 150));
+            var no = UI.Btn(win, "괜찮아요", Palette.Disabled, 40, ClosePanel);
+            UI.Place(no.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-280, 60), new Vector2(300, 150));
         }
 
         // ───────────────────────── 2배 중 불꽃 테두리 ─────────────────────────

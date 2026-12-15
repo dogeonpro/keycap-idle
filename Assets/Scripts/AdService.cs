@@ -21,6 +21,9 @@ namespace KeycapIdle
         /// <summary>광고 패스를 샀으면 true: 광고 없이 보상을 바로 줘요.</summary>
         public static bool Pass;
 
+        /// <summary>광고를 끝까지 보고 보상을 받았을 때 (패스로 바로 받은 건 빼고).</summary>
+        public static event Action Watched;
+
         public static void ShowRewarded(MonoBehaviour host, Transform overlayParent, Action onRewarded)
         {
             if (IsShowing) return;
@@ -44,6 +47,7 @@ namespace KeycapIdle
             UnityEngine.Object.Destroy(rt.gameObject);
             IsShowing = false;
             onRewarded?.Invoke();
+            Watched?.Invoke();
         }
     }
 }

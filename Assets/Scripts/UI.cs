@@ -20,11 +20,17 @@ namespace KeycapIdle
         static Font _font;
         static Sprite _round;
 
-        /// <summary>한글이 나오는 OS 폰트. 정식 출시 땐 TextMeshPro + 한글 폰트 에셋으로 교체 권장.</summary>
+        /// <summary>
+        /// 게임 글꼴: 주아 (Resources/Fonts/Jua-Regular.ttf, SIL OFL 무료 글꼴, 허락서 Jua-OFL.txt).
+        /// 주아에 없는 기호(· ₩ → ■)는 폰에 있는 글꼴로 자동으로 채워져요 (글꼴 설정의 Font Names).
+        /// 주아를 못 불러오면 폰에 있는 한글 글꼴을 써요.
+        /// </summary>
         public static Font Font
         {
             get
             {
+                if (_font != null) return _font;
+                _font = Resources.Load<Font>("Fonts/Jua-Regular");
                 if (_font != null) return _font;
                 string[] names = { "Malgun Gothic", "맑은 고딕", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", "NanumGothic", "Arial" };
                 try { _font = Font.CreateDynamicFontFromOSFont(names, 40); } catch { _font = null; }
@@ -162,7 +168,7 @@ namespace KeycapIdle
             t.font = Font;
             t.text = text;
             t.fontSize = size;
-            t.fontStyle = style;
+            t.fontStyle = Font.name == "Jua-Regular" ? FontStyle.Normal : style; // 주아는 원래 굵어서 가짜 굵게는 안 씀
             t.color = color;
             t.alignment = align;
             t.raycastTarget = false;

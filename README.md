@@ -196,6 +196,10 @@ Unity 6 (6000.7) 프로젝트 · 세로 화면 모바일 · 누르기 + 강화 �
 - **한 번 사면 계속** 쓰는 상품 (구독 아님). 상품 ID: `ad_pass` (비소모성)
 - 사면: 위의 광고 보상을 **광고 없이 바로** 받아요. 버튼 글자도 "광고 보고" → "패스로 바로"로 바뀌어요
 - 상점 → **광고 패스** 탭 → [사기] 누르면 바로 **구글 플레이 결제 창**으로
+- **눈에 잘 띄는 자리** (다른 게임들이 광고 제거를 두는 곳과 같게):
+  - 메인 화면 키캡 왼쪽 위에 **금색 광고 패스 티켓**이 늘 떠 있어요 (살짝 숨 쉬고 4초마다 흔들림). 누르면 광고 패스 탭. 사면 사라져요
+  - 광고를 **3번** 끝까지 보면, 보상을 받은 뒤 "광고 없이 바로 받을래요?" 창을 한 번 보여 줘요. **하루에 한 번만** (`passOfferDay`)
+  - 상점의 광고 패스 탭에 빨간 **추천** 딱지
 - **예전에 샀어요 (다시 받기)**: 앱을 다시 깔았을 때 산 기록 찾기. 앱을 켤 때도 자동으로 찾아요
 - 테스트 초기화를 해도 광고 패스는 그대로 남아요
 - 안드로이드 폰: Unity IAP 5 (구글 플레이 결제). PC·에디터: 진짜 결제 없이 "테스트 결제" 화면
@@ -203,11 +207,15 @@ Unity 6 (6000.7) 프로젝트 · 세로 화면 모바일 · 누르기 + 강화 �
 
 ![광고 패스](docs/images/ad_pass.png)
 
+![광고 패스 자리](docs/images/ad_pass_spots.png)
+
 ## 설정·폰 기본기
-- 오른쪽 위 **설정**: 효과음 켜기/끄기, 진동 켜기/끄기, 광고 패스 (보러 가기 / 예전에 산 것 다시 받기), 버전
+- 오른쪽 위 **설정**: 효과음 켜기/끄기, 배경음악 켜기/끄기, 진동 켜기/끄기, 광고 패스 (보러 가기 / 예전에 산 것 다시 받기), 버전
 - **진동** (`Haptics.cs`): 누를 때 아주 짧게 톡, 강화 성공 톡톡, 실패 톡, 부서지면 쿵. 안드로이드 진동기를 직접 불러 몇 밀리초만 울려요
 - **노치·제스처 줄 피하기**: 화면을 `Screen.safeArea` 안에 그리고, 노치 부분은 윗줄 색으로 채워요
 - **뒤로 가기 버튼**: 창이 열려 있으면 닫고, 아무 창도 없으면 "게임을 그만할까요?"
+- **배경음악** (`MusicSynth.cs`): 음악 파일 없이 코드로 만든 잔잔한 곡 (92 BPM, 16마디 약 42초, 끊김 없이 반복). 오르골 멜로디 + 부드러운 화음 + 낮은 베이스 + 작은 쉐이커. 키캡 소리를 가리지 않게 작게 (볼륨 0.32). 게임이 켜질 때 다른 스레드에서 만들어서 화면이 멈추지 않아요
+- **글꼴**: [주아(Jua)](https://fonts.google.com/specimen/Jua) — 동글동글한 무료 한글 글꼴 (SIL OFL 1.1, 게임에 넣어 팔아도 돼요). `Resources/Fonts/Jua-Regular.ttf`, 허락서 `Jua-OFL.txt`. 주아에 없는 기호(· ₩ → ■)는 폰의 기본 글꼴로 채워져요. 주아는 원래 굵어서 가짜 굵게는 쓰지 않아요
 
 ![설정·폰 기본기](docs/images/app_basics.png)
 
@@ -233,6 +241,7 @@ Unity 6 (6000.7) 프로젝트 · 세로 화면 모바일 · 누르기 + 강화 �
 | `Scripts/SoundSynth.cs` | 효과음 코드 합성 (나중에 실제 녹음으로 교체 추천) |
 | `Scripts/AdService.cs` | 보상형 광고 자리 (지금은 테스트 화면). 광고 패스가 있으면 바로 보상 |
 | `Scripts/Haptics.cs` | 짧은 진동 (안드로이드) |
+| `Scripts/MusicSynth.cs` | 배경음악을 코드로 만들기 |
 | `Scripts/IAPService.cs` | 앱 안 결제 (광고 패스). 안드로이드는 구글 플레이, PC는 테스트 결제 |
 | `Scripts/UI.cs` | UI 만들기 도우미, 색상표 |
 | `Editor/ProjectSetup.cs` | 상단 메뉴 **Keycap → 세이브 데이터 초기화** 등 |
@@ -270,4 +279,5 @@ Unity 6 (6000.7) 프로젝트 · 세로 화면 모바일 · 누르기 + 강화 �
 - 수치 조정: `KeycapData.cs`의 `ChallengeSeconds`, `ChallengeFreePerDay`, `MedalScores`, `MedalMult`
 
 ## 출처
-타건음 녹음: Keyboard sounds from Mechvibes (https://mechvibes.com), CC BY 4.0 — 자세한 내용은 [CREDITS.md](CREDITS.md)
+타건음 녹음: Keyboard sounds from Mechvibes (https://mechvibes.com), CC BY 4.0
+글꼴: Jua (Copyright 2018 The Jua Project Authors), SIL Open Font License 1.1 — `Assets/Resources/Fonts/Jua-OFL.txt` — 자세한 내용은 [CREDITS.md](CREDITS.md)

@@ -275,6 +275,7 @@ namespace KeycapIdle
         public int failStreak;       // 지금 연속 실패 수
         public int maxFailStreak;    // 가장 많이 연속 실패한 수 (글리치 키캡)
         public bool adPass;          // 광고 패스 (앱 안 결제, 한 번 사면 계속)
+        public int passOfferDay;     // 광고 패스를 권하는 창을 마지막으로 보여 준 날 (하루 한 번만)
         public int tutorialStep;     // 처음 안내 단계 (99 = 끝)
         public int switchType;
         public bool[] ownedSwitch;
@@ -292,6 +293,7 @@ namespace KeycapIdle
         // 설정
         public bool soundOff;        // 소리 끄기
         public bool vibeOff;         // 진동 끄기
+        public bool musicOff;        // 배경음악 끄기
 
         public static SaveData NewGame()
         {
