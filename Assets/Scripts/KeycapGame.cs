@@ -273,7 +273,8 @@ namespace KeycapIdle
         bool autoEnhanceOn;
         float autoEnhanceWait;
 
-        bool AutoEnhanceUnlocked => data.breakCount > 0;
+        /// <summary>부서져서 +0부터 다시 할 때만 (키캡을 바꿔 끼거나 수리하면 안 나와요).</summary>
+        bool AutoEnhanceUnlocked => data.breakCount > 0 && data.autoEnhanceReady;
 
         void ToggleAutoEnhance()
         {
@@ -291,6 +292,7 @@ namespace KeycapIdle
             if (data.level >= KeycapData.AutoEnhanceMax)
             {
                 autoEnhanceOn = false;
+                data.autoEnhanceReady = false;
                 Toast($"+{KeycapData.AutoEnhanceMax} 도착! 자동 강화 끝\n여기부터는 직접 강화해요", 3f);
                 RefreshHud();
                 return;
@@ -393,6 +395,7 @@ namespace KeycapIdle
             {
                 case EnhanceResult.Success:
                     data.level++;
+                    if (data.level >= KeycapData.AutoEnhanceMax) data.autoEnhanceReady = false;
                     data.failStreak = 0;
                     data.capBest[data.capKind] = Math.Max(data.capBest[data.capKind], data.level);
                     if (KeycapData.SuccessChance(from) < 1f) data.gauge = 0; // 원래 100%인 단계에선 게이지를 아껴 둠
@@ -434,6 +437,7 @@ namespace KeycapIdle
                     else
                     {
                         data.level = 0;
+                        data.autoEnhanceReady = true;
                         BigResult("파괴...", Palette.Pink);
                         offerRepair = true; // 바로 수리 키트를 사서 고칠 수 있게
                     }
@@ -457,7 +461,6 @@ namespace KeycapIdle
             if (lostLevel < KeycapData.BreakFromLevel || data.level != 0) return;
             int kindAtBreak = data.capKind;
             int fixedLevel = Mathf.Max(0, lostLevel - KeycapData.RepairDrop(lostLevel));
-            double cost = KeycapData.RepairCost(lostLevel);
             var win = OpenPanel("키캡이 부서졌어요...", 900, false);
 
             var ic = IconImage(win, "repair");
@@ -470,6 +473,7 @@ namespace KeycapIdle
                 ClosePanel();
                 if (data.level != 0 || data.capKind != kindAtBreak) return; // 그 사이 바뀌었으면 취소
                 data.level = fixedLevel;
+                data.autoEnhanceReady = false;
                 Play(successClip);
                 Haptics.Success();
                 if (cap3d != null) cap3d.Spin();
@@ -478,26 +482,10 @@ namespace KeycapIdle
                 RefreshKeycap(); RefreshHud(); Save();
             }
 
-            bool canPay = data.points >= cost;
-            var buy = UI.Btn(win, $"TP로 고치기\n<size=30>{NumberFormat.Fmt(cost)} TP</size>", canPay ? KeycapTier.Hex("#D8404E") : Palette.Disabled, 40, () =>
-            {
-                if (!Spend(cost)) return;
-                Fix("TP로 산");
-            });
-            UI.Place(buy.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 230), new Vector2(400, 150));
-
-            int left = AdToolLeft(3);
-            UIButton ad;
-            if (left > 0)
-                ad = UI.Btn(win, AdText($"광고 보고 고치기\n<size=28>오늘 {left}번 남음</size>"), Palette.Orange, 40, () =>
-                    AdService.ShowRewarded(this, panelLayer, () => { AdToolLeft(3); data.adToolUses[3]++; Fix(AdService.Pass ? "패스로 받은" : "광고로 받은"); }));
-            else
-                ad = UI.Btn(win, "광고\n<size=28>내일 또!</size>", Palette.Disabled, 40, () =>
-                {
-                    Play(errorClip);
-                    Toast("오늘 광고로 받을 수 있는 수리 키트를 다 썼어요!\nTP로는 고칠 수 있어요", 3f);
-                });
-            UI.Place(ad.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 230), new Vector2(400, 150));
+            // 수리 키트는 광고(또는 광고 패스)로만, 횟수 제한 없이
+            var ad = UI.Btn(win, AdText("광고 보고 고치기"), Palette.Orange, 46, () =>
+                AdService.ShowRewarded(this, panelLayer, () => Fix(AdService.Pass ? "패스로 받은" : "광고로 받은")));
+            UI.Place(ad.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 220), new Vector2(620, 150));
 
             var no = UI.Btn(win, "그냥 +0부터 다시", KeycapTier.Hex("#3A3F66"), 34, () =>
             {
@@ -649,7 +637,7 @@ namespace KeycapIdle
                 data.breakCount++;
                 data.shield = false;
                 if (data.repairKit) { data.repairKit = false; data.level = Mathf.Max(0, from - KeycapData.RepairDrop(from)); }
-                else data.level = 0;
+                else { data.level = 0; data.autoEnhanceReady = true; }
                 pendingMsg = $"지난번 강화 결과는... 파괴\n+{from} → +{data.level}";
             }
             Save();
@@ -934,7 +922,7 @@ namespace KeycapIdle
                 : lowLevel ? $"<color=#FF8A8A>{from}</color>부터 살 수 있어요" : $"부서져도 +0 대신 <color=#FF8A8A>{KeycapData.RepairDrop(lv)}단계</color>만\n<size=26>높을수록 더 내려가요 (최대 3단계)</size>");
             StoreButtons(r, data.repairKit || max, KeycapData.RepairCost(lv), KeycapTier.Hex("#D8404E"),
                 () => GetRepair($"수리 키트를 챙겼어요!\n지금 부서지면 {KeycapData.RepairDrop(data.level)}단계만 내려가요"), () => GetRepair($"수리 키트 획득!\n지금 부서지면 {KeycapData.RepairDrop(data.level)}단계만 내려가요"),
-                lowLevel ? from + "부터" : null, $"수리 키트는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요", tool: 3);
+                lowLevel ? from + "부터" : null, $"수리 키트는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요", adOnly: true);
 
             // 5. 오버클럭 칩: 10분 동안 자동 타건기 2배
             bool oc = IsActive(data.overclockUntil);
@@ -983,7 +971,7 @@ namespace KeycapIdle
 
         /// <summary>상점 한 줄의 [TP로 사기] [광고 보고] 두 버튼.</summary>
         void StoreButtons(RectTransform row, bool owned, double cost, Color color, Action onBuy, Action onAd,
-            string lockedLabel = null, string lockedMsg = null, string ownedLabel = null, int tool = -1)
+            string lockedLabel = null, string lockedMsg = null, string ownedLabel = null, int tool = -1, bool adOnly = false)
         {
             if (!owned && lockedLabel != null)
             {
@@ -996,6 +984,13 @@ namespace KeycapIdle
                 string label = ownedLabel ?? (data.level >= KeycapData.MaxLevel ? "필요 없음" : "가지고 있어요");
                 var done = UI.Btn(row, label, Palette.Disabled, 30, () => { });
                 UI.Place(done.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(335, 125));
+                return;
+            }
+            if (adOnly) // 광고로만, 횟수 제한 없이
+            {
+                var adOnlyBtn = UI.Btn(row, AdText("광고 보고 받기\n<size=26>몇 번이든 무료</size>"), Palette.Orange, 30, () =>
+                    AdService.ShowRewarded(this, panelLayer, () => onAd()));
+                UI.Place(adOnlyBtn.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(335, 125));
                 return;
             }
             var buy = UI.Btn(row, $"TP로 사기\n<size=26>{NumberFormat.Fmt(cost)}</size>", data.points >= cost ? color : Palette.Disabled, 28, () =>
@@ -2517,6 +2512,7 @@ namespace KeycapIdle
             if (!data.capOpen[k] || k == data.capKind) return;
             if (enhancing) { Toast("강화가 끝나면 바꿀 수 있어요"); return; }
             autoEnhanceOn = false;
+            data.autoEnhanceReady = false; // 바꿔 낀 키캡은 부서진 게 아니니까 자동 강화 없음
             data.capLevel[data.capKind] = data.level;
             data.capKind = k;
             data.level = data.capLevel[k];

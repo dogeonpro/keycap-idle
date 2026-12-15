@@ -264,6 +264,7 @@ namespace KeycapIdle
         public int pendingFrom;      // 그때 강화하던 단계
         public int reviveDay;        // 되살리기를 쓴 날
         public int revivesUsed;      // 그날 쓴 횟수
+        public bool autoEnhanceReady; // 부서져서 +0부터 다시 하는 중 (이때만 자동 강화 버튼이 나와요)
         public bool repairKit;       // 수리 키트: 부서지면 +0 대신 몇 단계만 내려감 (RepairDrop, 부서질 때 1번 씀)
         public long overclockUntil;  // 오버클럭 칩이 끝나는 시각 (UTC Ticks)
         public long[] packReady;     // TP 꾸러미 5개, 각각 다시 받을 수 있는 시각 (UTC Ticks)
