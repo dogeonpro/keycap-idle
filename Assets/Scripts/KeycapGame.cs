@@ -14,7 +14,7 @@ namespace KeycapIdle
     ///   키캡 누르기(타건) → TP 모으기 → 강화 도전(성공 +1 / 실패 유지 / +10부터는 파괴 위험)
     ///   → 높은 단계일수록 누를 때 TP↑, 판매가↑ → 팔아서 TP 벌고 다시 강화
     /// </summary>
-    public class KeycapGame : MonoBehaviour
+    public partial class KeycapGame : MonoBehaviour
     {
         public const string SaveKey = "keycap_enhance_save_v2";
         double OfflineCapSeconds => 60 * 60 + Auras.OfflineBonusSeconds(data) + CapKinds.OfflineBonusSeconds(data); // 오프라인 보상 최대 1시간 (+후광 오라)
@@ -132,11 +132,12 @@ namespace KeycapIdle
             if (saveTimer >= 5f) { saveTimer = 0; Save(); }
 
             hudTimer += dt;
-            if (hudTimer >= 0.1f) { hudTimer = 0; RefreshHud(); CheckAuraUnlocks(); CheckKeycapUnlocks(); }
+            if (hudTimer >= 0.1f) { hudTimer = 0; RefreshHud(); CheckAuraUnlocks(); CheckKeycapUnlocks(); EnsureMissions(); MissionCheckLevel(); }
             UpdatePointsText(dt);
             UpdateTutorial(dt);
             UpdateAutoEnhance(dt);
             RefreshAttendBtn();
+            RefreshMissionBtn();
             if (!attendAutoShown && AttendReady && openPanel == null && !enhancing && challenge == null
                 && data.tutorialStep >= 2 && Time.timeSinceLevelLoad > 1.5f)
             {
@@ -257,6 +258,7 @@ namespace KeycapIdle
             if (crit) gain *= Auras.CritMult;
             data.points += gain;
             data.totalTaps++;
+            MissionAdd(MissionKind.Tap);
             PlayTap();
             if (cap3d != null) cap3d.Press();
             Punch(crit ? 0.1f : 0.04f);
@@ -333,6 +335,8 @@ namespace KeycapIdle
         {
             enhancing = true;
             data.enhanceCount++;
+            MissionAdd(MissionKind.Enhance);
+            if (data.lube) MissionAdd(MissionKind.Lube);
             RefreshHud();
 
             // 두근두근 연출
@@ -395,6 +399,8 @@ namespace KeycapIdle
             {
                 case EnhanceResult.Success:
                     data.level++;
+                    MissionAdd(MissionKind.Success);
+                    if (from >= KeycapData.BreakFromLevel) MissionAdd(MissionKind.Danger);
                     if (data.level >= KeycapData.AutoEnhanceMax) data.autoEnhanceReady = false;
                     data.failStreak = 0;
                     data.capBest[data.capKind] = Math.Max(data.capBest[data.capKind], data.level);
@@ -678,6 +684,7 @@ namespace KeycapIdle
             int sold = data.level;
             data.points += price;
             data.level = 0;
+            if (sold >= 10) MissionAdd(MissionKind.Sell);
             Play(coinClip);
             FloatText(keycapHolder.position, "+" + NumberFormat.Fmt(price) + " TP", Palette.Yellow, 70);
             Toast($"+{sold} 키캡을 {NumberFormat.Fmt(price)} TP에 팔았어요!\n새 플라스틱 키캡이 왔어요");
@@ -1230,6 +1237,8 @@ namespace KeycapIdle
             float bonus = temp >= 100f ? 0f : temp >= goldLo && temp <= goldHi ? KeycapData.HammerPerfect
                 : temp >= goldLo - goodW && temp <= goldHi + goodW ? KeycapData.HammerGood : 0f;
             data.hammerBonus = bonus;
+            if (bonus > 0) MissionAdd(MissionKind.HammerGood);
+            if (bonus >= KeycapData.HammerPerfect) MissionAdd(MissionKind.HammerPerfect);
             Save();
             RefreshHud();
             btn.gameObject.SetActive(false);
@@ -1543,6 +1552,9 @@ namespace KeycapIdle
             // 출석 선물 (왼쪽 위). 받을 수 있으면 빨갛게 통통 튀어요
             attendBtn = UI.Btn(bar, "", Palette.Plate, 28, OpenAttendance);
             UI.Place(attendBtn.Image.rectTransform, new Vector2(0, 1), new Vector2(ShowTestResetButton ? 156 : 18, -18), new Vector2(124, 88));
+
+            // 오늘의 미션 (출석 바로 아래). 받을 보상이 있으면 빨갛게 통통 튀어요
+            BuildMissionBtn(bar, new Vector2(ShowTestResetButton ? 156 : 18, -114));
         }
 
         /// <summary>[테스트용] TP, 키캡, 자동 타건기, 스위치, 아이템, 게이지, 챌린지 기록을 모두 처음으로. 소리 설정만 유지.</summary>
@@ -2388,6 +2400,7 @@ namespace KeycapIdle
             {
                 if (max || !Spend(cost)) return;
                 data.autoLevel++;
+                MissionAdd(MissionKind.AutoUp);
                 Play(coinClip);
                 OpenShop();
                 RefreshHud();
@@ -3146,6 +3159,8 @@ namespace KeycapIdle
         {
             challenge = null;
             int medal = KeycapData.Medal(score);
+            if (medal >= 2) MissionAdd(MissionKind.Silver);
+            if (medal >= 3) MissionAdd(MissionKind.Gold);
             double reward = ChallengeReward(score);
             bool record = score > data.challengeBest;
             if (record) data.challengeBest = score;

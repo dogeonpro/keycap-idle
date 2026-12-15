@@ -317,6 +317,15 @@ namespace KeycapIdle
         public int adToolDay;        // 광고로 도구를 받은 날
         public int[] adToolUses;     // 그날 광고(패스)로 받은 횟수: 윤활유, 보호 테이프, 장인의 망치, 수리 키트, 오버클럭 칩
 
+        // 오늘의 미션 (3개, 밤 12시에 새로)
+        public int missionDay;
+        public int[] missionKind;    // MissionKind (-1 = 아직 안 정함)
+        public int[] missionGoal;
+        public int[] missionProg;
+        public int[] missionState;   // 0 하는 중, 1 깼음(받기 전), 2 받음
+        public bool missionSwapUsed; // 오늘 바꾸기를 썼는지
+        public bool missionBonus;    // 3개 다 깬 보너스를 받았는지
+
         public static SaveData NewGame()
         {
             var d = new SaveData { points = 30 };
@@ -338,6 +347,16 @@ namespace KeycapIdle
             sfxVolume = Mathf.Clamp(sfxVolume, 0, 100);
             musicVolume = Mathf.Clamp(musicVolume, 0, 100);
             if (adToolUses == null || adToolUses.Length != KeycapData.ToolAdLimit.Length) adToolUses = new int[KeycapData.ToolAdLimit.Length];
+            if (missionKind == null || missionKind.Length != Missions.Count)
+            {
+                missionKind = new int[Missions.Count]; missionGoal = new int[Missions.Count];
+                missionProg = new int[Missions.Count]; missionState = new int[Missions.Count];
+                for (int i = 0; i < Missions.Count; i++) missionKind[i] = -1;
+                missionDay = 0;
+            }
+            missionGoal = Resize(missionGoal, Missions.Count);
+            missionProg = Resize(missionProg, Missions.Count);
+            missionState = Resize(missionState, Missions.Count);
             if (ownedSwitch == null || ownedSwitch.Length != 3)
             {
                 var old = ownedSwitch;
