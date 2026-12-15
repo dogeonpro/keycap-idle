@@ -1473,6 +1473,17 @@ namespace KeycapIdle
             {
                 var reset = UI.Btn(bar, "초기화\n<size=22>테스트</size>", KeycapTier.Hex("#8A3A4A"), 28, AskTestReset);
                 UI.Place(reset.Image.rectTransform, new Vector2(0, 1), new Vector2(18, -18), new Vector2(124, 88));
+
+                // [테스트용] 1억 TP 충전 (초기화 버튼 바로 아래). 나중에 지울 기능
+                var cheat = UI.Btn(bar, "+1억 TP\n<size=22>테스트</size>", KeycapTier.Hex("#2E7D5B"), 26, () =>
+                {
+                    data.points += 1e8;
+                    Play(coinClip);
+                    Toast("테스트: 1억 TP 충전!");
+                    Save();
+                    RefreshHud();
+                });
+                UI.Place(cheat.Image.rectTransform, new Vector2(0, 1), new Vector2(18, -114), new Vector2(124, 88));
             }
 
             // 출석 선물 (왼쪽 위). 받을 수 있으면 빨갛게 통통 튀어요
