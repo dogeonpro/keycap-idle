@@ -92,8 +92,8 @@ namespace KeycapIdle
             Load();
             ResolvePending();
             InitPurchases();
-            sfx.mute = data.soundOff;
             StartMusic();
+            ApplyVolume();
             Haptics.Off = data.vibeOff;
             BuildUI();
             RefreshKeycap();
@@ -810,7 +810,7 @@ namespace KeycapIdle
             var r = StoreRow(win, 0, "lube", "윤활유", data.lube ? "<color=#7FD0FF>발라 둠!</color>\n다음 강화 성공 +10%"
                 : already100 ? "지금은 성공 확률이\n이미 <color=#7FD0FF>100%</color>예요" : "다음 강화 1번\n성공 확률 +10%");
             StoreButtons(r, data.lube || max, KeycapData.LubeCost(lv), Palette.Blue, GetLube, GetLube,
-                already100 ? "이미 100%" : null, "지금은 성공 확률이 이미 100%라\n윤활유가 필요 없어요!");
+                already100 ? "이미 100%" : null, "지금은 성공 확률이 이미 100%라\n윤활유가 필요 없어요!", tool: 0);
 
             // 2. 보호 테이프 (+15부터)
             r = StoreRow(win, 1, "tape", "보호 테이프", data.shield ? "<color=#C9A8FF>붙여 둠!</color>\n다음 강화 파괴 방지"
@@ -818,20 +818,20 @@ namespace KeycapIdle
             StoreButtons(r, data.shield || max, KeycapData.TapeCost(lv), Palette.Purple,
                 () => GetTape("보호 테이프를 붙였어요!\n다음 강화 1번은 부서지지 않아요"),
                 () => GetTape("보호 테이프 획득!\n다음 강화 1번은 부서지지 않아요"),
-                lowLevel ? from + "부터" : null, $"보호 테이프는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요");
+                lowLevel ? from + "부터" : null, $"보호 테이프는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요", tool: 1);
 
-            // 3. 장인의 망치: 장인 게이지 +50% (바로 사용)
+            // 3. 장인의 망치: 장인 게이지 +25% (바로 사용)
             r = StoreRow(win, 2, "hammer", "장인의 망치", already100 ? "지금은 성공 확률이\n이미 <color=#FFB347>100%</color>예요"
                 : $"장인 게이지 <color=#FFB347>+{KeycapData.HammerGauge:0}%</color>\n(지금 {Mathf.FloorToInt(data.gauge)}%)");
             StoreButtons(r, max, KeycapData.HammerCost(lv), KeycapTier.Hex("#C8822E"), UseHammer, UseHammer,
-                already100 ? "이미 100%" : null, "지금은 성공 확률이 이미 100%라\n망치가 필요 없어요!");
+                already100 ? "이미 100%" : null, "지금은 성공 확률이 이미 100%라\n망치가 필요 없어요!", tool: 2);
 
             // 4. 수리 키트 (+15부터): 부서지면 +0 대신 5단계만 내려감
             r = StoreRow(win, 3, "repair", "수리 키트", data.repairKit ? "<color=#FF8A8A>챙겨 둠!</color>\n부서지면 고쳐 줘요"
                 : lowLevel ? $"<color=#FF8A8A>{from}</color>부터 살 수 있어요" : $"부서져도 +0 대신\n<color=#FF8A8A>{KeycapData.RepairDrop}단계</color>만 내려가요");
             StoreButtons(r, data.repairKit || max, KeycapData.RepairCost(lv), KeycapTier.Hex("#D8404E"),
                 () => GetRepair("수리 키트를 챙겼어요!\n부서지면 5단계만 내려가요"), () => GetRepair("수리 키트 획득!\n부서지면 5단계만 내려가요"),
-                lowLevel ? from + "부터" : null, $"수리 키트는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요");
+                lowLevel ? from + "부터" : null, $"수리 키트는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요", tool: 3);
 
             // 5. 오버클럭 칩: 10분 동안 자동 타건기 2배
             bool oc = IsActive(data.overclockUntil);
@@ -839,7 +839,7 @@ namespace KeycapIdle
             r = StoreRow(win, 4, "overclock", "오버클럭 칩", oc ? $"<color=#5FE0A0>작동 중!</color>\n{Remain(data.overclockUntil)} 남음"
                 : noAuto ? "자동 타건기를\n먼저 사 주세요" : $"10분 동안\n자동 타건기 <color=#5FE0A0>2배</color>");
             StoreButtons(r, oc, KeycapData.OverclockCost(data.autoLevel), KeycapTier.Hex("#2E9A6A"), UseOverclock, UseOverclock,
-                noAuto ? "타건기 필요" : null, "자동 타건기가 있어야 쓸 수 있어요!", oc ? "작동 중" : null);
+                noAuto ? "타건기 필요" : null, "자동 타건기가 있어야 쓸 수 있어요!", oc ? "작동 중" : null, tool: 4);
         }
 
         /// <summary>TP 꾸러미 다시 받기까지 초 (별가루 오라로 줄어듦).</summary>
@@ -880,7 +880,7 @@ namespace KeycapIdle
 
         /// <summary>상점 한 줄의 [TP로 사기] [광고 보고] 두 버튼.</summary>
         void StoreButtons(RectTransform row, bool owned, double cost, Color color, Action onBuy, Action onAd,
-            string lockedLabel = null, string lockedMsg = null, string ownedLabel = null)
+            string lockedLabel = null, string lockedMsg = null, string ownedLabel = null, int tool = -1)
         {
             if (!owned && lockedLabel != null)
             {
@@ -901,9 +901,29 @@ namespace KeycapIdle
                 onBuy();
             });
             UI.Place(buy.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-195, 0), new Vector2(160, 125));
-            var ad = UI.Btn(row, AdText("광고 보고\n<size=26>무료</size>"), Palette.Orange, 28, () =>
-                AdService.ShowRewarded(this, panelLayer, onAd));
+            // 광고(또는 광고 패스)로는 하루 정해진 횟수까지만 (TP로 사는 건 제한 없음)
+            int left = tool >= 0 ? AdToolLeft(tool) : 1;
+            if (left <= 0)
+            {
+                var none = UI.Btn(row, "광고\n<size=24>내일 또!</size>", Palette.Disabled, 28, () =>
+                {
+                    Play(errorClip);
+                    Toast($"오늘 광고로 받을 수 있는 {KeycapData.ToolNames[tool]} 횟수를 다 썼어요!\n내일 또 받을 수 있어요 (TP로는 살 수 있어요)", 3f);
+                });
+                UI.Place(none.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(160, 125));
+                return;
+            }
+            string adLabel = tool >= 0 ? $"광고 보고\n<size=24>남은 {left}번</size>" : "광고 보고\n<size=26>무료</size>";
+            var ad = UI.Btn(row, AdText(adLabel), Palette.Orange, 28, () =>
+                AdService.ShowRewarded(this, panelLayer, () => { if (tool >= 0) { AdToolLeft(tool); data.adToolUses[tool]++; } onAd(); }));
             UI.Place(ad.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(160, 125));
+        }
+
+        /// <summary>오늘 광고(패스)로 더 받을 수 있는 횟수 (날이 바뀌면 다시 채워져요).</summary>
+        int AdToolLeft(int tool)
+        {
+            if (data.adToolDay != Today) { data.adToolDay = Today; Array.Clear(data.adToolUses, 0, data.adToolUses.Length); }
+            return KeycapData.ToolAdLimit[tool] - data.adToolUses[tool];
         }
 
         void UseHammer()
@@ -1183,11 +1203,14 @@ namespace KeycapIdle
             {
                 ClosePanel();
                 bool soundOff = data.soundOff, vibeOff = data.vibeOff, musicOff = data.musicOff, pass = data.adPass;
+                int sfxVol = data.sfxVolume, musicVol = data.musicVolume;
                 PlayerPrefs.DeleteKey(SaveKey);
                 data = SaveData.NewGame();
                 data.soundOff = soundOff;
                 data.vibeOff = vibeOff;
                 data.musicOff = musicOff;
+                data.sfxVolume = sfxVol;
+                data.musicVolume = musicVol;
                 data.adPass = pass; // 산 상품은 초기화해도 그대로
                 boostLeft = 0;
                 Save();
@@ -1210,6 +1233,16 @@ namespace KeycapIdle
             StartCoroutine(LoadMusic());
         }
 
+        /// <summary>켜짐/꺼짐과 크기(0~100)를 소리에 적용해요.</summary>
+        void ApplyVolume()
+        {
+            sfx.mute = data.soundOff;
+            sfx.volume = 0.8f * data.sfxVolume / 100f;
+            if (music == null) return;
+            music.mute = data.musicOff;
+            music.volume = 0.32f * data.musicVolume / 100f;
+        }
+
         System.Collections.IEnumerator LoadMusic()
         {
             var job = System.Threading.Tasks.Task.Run(MusicSynth.Render);
@@ -1226,18 +1259,27 @@ namespace KeycapIdle
             if (challenge != null) return;
             var win = OpenPanel("설정", 1400);
 
-            SettingRow(win, 0, "효과음", "키캡 소리, 강화 소리", !data.soundOff, () =>
+            SoundRow(win, 0, "효과음", !data.soundOff, data.sfxVolume, v =>
+            {
+                data.sfxVolume = v;
+                ApplyVolume();
+                if (Time.unscaledTime - lastPreview > 0.12f) { lastPreview = Time.unscaledTime; sfx.PlayOneShot(tickClip); } // 들어 보기
+            }, () =>
             {
                 data.soundOff = !data.soundOff;
-                sfx.mute = data.soundOff;
+                ApplyVolume();
                 if (!data.soundOff) Play(coinClip);
                 Save();
                 OpenSettings();
             });
-            SettingRow(win, 1, "배경음악", "잔잔한 게임 음악", !data.musicOff, () =>
+            SoundRow(win, 1, "배경음악", !data.musicOff, data.musicVolume, v =>
+            {
+                data.musicVolume = v;
+                ApplyVolume();
+            }, () =>
             {
                 data.musicOff = !data.musicOff;
-                if (music != null) music.mute = data.musicOff;
+                ApplyVolume();
                 Save();
                 OpenSettings();
             });
@@ -1272,6 +1314,27 @@ namespace KeycapIdle
 
             var ver = UI.Label(win, $"키캡키우기 v{Application.version}", 28, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
             UI.Place(ver.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -1110), new Vector2(800, 44));
+        }
+
+        float lastPreview;
+
+        /// <summary>소리 설정 한 줄: 이름, 크기 바(0~100%), [켜짐/꺼짐] 버튼. 크기는 5초마다 저절로 저장돼요.</summary>
+        void SoundRow(RectTransform win, int index, string title, bool on, int volume, Action<int> setVolume, UnityEngine.Events.UnityAction toggle)
+        {
+            var row = UI.Img(win, Palette.Row).rectTransform;
+            UI.Place(row, new Vector2(0.5f, 1), new Vector2(0, -150 - index * 205), new Vector2(860, 185));
+            var t = UI.Label(row, title, 42, Color.white, TextAnchor.MiddleLeft);
+            UI.Place(t.rectTransform, new Vector2(0, 0.5f), new Vector2(40, 38), new Vector2(420, 60));
+            var pct = UI.Label(row, volume + "%", 30, on ? Palette.SubText : Palette.Disabled, TextAnchor.MiddleRight);
+            UI.Place(pct.rectTransform, new Vector2(0, 0.5f), new Vector2(440, -38), new Vector2(110, 50));
+            UI.MakeSlider(row, volume / 100f, on ? Palette.Green : Palette.Disabled, new Vector2(40, -38), new Vector2(400, 70), v =>
+            {
+                int p = Mathf.RoundToInt(v * 100f);
+                pct.text = p + "%";
+                setVolume(p);
+            });
+            var b = UI.Btn(row, on ? "켜짐" : "꺼짐", on ? Palette.Green : Palette.Disabled, 40, toggle);
+            UI.Place(b.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(240, 120));
         }
 
         /// <summary>설정 한 줄: 이름, 설명, [켜짐/꺼짐] 버튼.</summary>
@@ -1739,13 +1802,13 @@ namespace KeycapIdle
             lubeBtn.Image.gameObject.SetActive(canLube || data.lube);
             double lubeCost = KeycapData.LubeCost(lv);
             lubeBtn.Label.text = data.lube ? "윤활유 바름\n<size=26>다음 강화 +10%</size>"
-                : AdText($"윤활유 (+10%)\n<size=28>{NumberFormat.Fmt(lubeCost)} TP 또는 광고</size>");
+                : AdText($"윤활유 (+10%)\n<size=28>{NumberFormat.Fmt(lubeCost)} TP{(AdToolLeft(0) > 0 ? " 또는 광고" : "")}</size>");
             lubeBtn.Image.color = data.lube ? Palette.Disabled : Palette.Blue;
 
             bool danger = lv >= KeycapData.BreakFromLevel && !max;
             shieldBtn.Image.gameObject.SetActive(danger || data.shield);
             shieldBtn.Label.text = data.shield ? "보호 테이프 붙임\n<size=26>다음 강화 파괴 방지</size>"
-                : AdText($"보호 테이프\n<size=28>{NumberFormat.Fmt(KeycapData.TapeCost(lv))} TP 또는 광고</size>");
+                : AdText($"보호 테이프\n<size=28>{NumberFormat.Fmt(KeycapData.TapeCost(lv))} TP{(AdToolLeft(1) > 0 ? " 또는 광고" : "")}</size>");
             shieldBtn.Image.color = data.shield ? Palette.Disabled : Palette.Purple;
 
             bool showAuto = AutoEnhanceUnlocked && lv < KeycapData.AutoEnhanceMax && !data.shield;
@@ -2305,7 +2368,7 @@ namespace KeycapIdle
                 if (data.lube) tp += KeycapData.LubeCost(data.level);
                 else { data.lube = true; got = "윤활유"; }
             }
-            if (day == 3) { data.gauge = Mathf.Min(100f, data.gauge + KeycapData.HammerGauge); got = "장인 게이지 +50%"; }
+            if (day == 3) { data.gauge = Mathf.Min(100f, data.gauge + KeycapData.HammerGauge); got = $"장인 게이지 +{KeycapData.HammerGauge:0}%"; }
             if (day == 6)
             {
                 if (data.shield) tp += KeycapData.TapeCost(data.level);

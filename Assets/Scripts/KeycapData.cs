@@ -209,7 +209,10 @@ namespace KeycapIdle
             Math.Max(PackMin[pack], Math.Ceiling(EnhanceCost(level) * PackPercent[pack]));
 
         // ── 강화 도구 (상점) ──
-        public const float HammerGauge = 50f;       // 장인의 망치: 장인 게이지 +50%
+        /// <summary>광고(또는 광고 패스)로 하루에 받을 수 있는 횟수: 윤활유, 보호 테이프, 장인의 망치, 수리 키트, 오버클럭 칩. TP로 사는 건 제한 없어요.</summary>
+        public static readonly int[] ToolAdLimit = { 5, 3, 2, 2, 3 };
+        public static readonly string[] ToolNames = { "윤활유", "보호 테이프", "장인의 망치", "수리 키트", "오버클럭 칩" };
+        public const float HammerGauge = 25f;       // 장인의 망치: 장인 게이지 +25% (2026-12-15: 50% → 25%)
         public static double HammerCost(int level) => Math.Ceiling(EnhanceCost(level) * 2);
         public const int RepairDrop = 5;            // 수리 키트: 부서져도 5단계만 내려감
         public static double RepairCost(int level) => Math.Ceiling(EnhanceCost(level) * 2.5);
@@ -302,6 +305,11 @@ namespace KeycapIdle
         public bool soundOff;        // 소리 끄기
         public bool vibeOff;         // 진동 끄기
         public bool musicOff;        // 배경음악 끄기
+        public int sfxVolume;        // 효과음 크기 0~100
+        public int musicVolume;      // 배경음악 크기 0~100
+        public bool volumeSet;       // 크기를 정한 적 있음 (예전 세이브는 100으로 시작)
+        public int adToolDay;        // 광고로 도구를 받은 날
+        public int[] adToolUses;     // 그날 광고(패스)로 받은 횟수: 윤활유, 보호 테이프, 장인의 망치, 수리 키트, 오버클럭 칩
 
         public static SaveData NewGame()
         {
@@ -320,6 +328,10 @@ namespace KeycapIdle
 
         public void Normalize()
         {
+            if (!volumeSet) { sfxVolume = 100; musicVolume = 100; volumeSet = true; }
+            sfxVolume = Mathf.Clamp(sfxVolume, 0, 100);
+            musicVolume = Mathf.Clamp(musicVolume, 0, 100);
+            if (adToolUses == null || adToolUses.Length != KeycapData.ToolAdLimit.Length) adToolUses = new int[KeycapData.ToolAdLimit.Length];
             if (ownedSwitch == null || ownedSwitch.Length != 3)
             {
                 var old = ownedSwitch;

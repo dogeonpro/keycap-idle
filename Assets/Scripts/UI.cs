@@ -217,6 +217,44 @@ namespace KeycapIdle
             return new UIButton { Button = b, Image = img, Label = t };
         }
 
+        /// <summary>
+        /// 크기 바 (0~1). pos = 왼쪽 끝 (anchor 왼쪽 가운데), size = 누를 수 있는 영역.
+        /// 굵은 줄 + 채워진 색 + 동그란 손잡이.
+        /// </summary>
+        public static Slider MakeSlider(Transform parent, float value, Color fill, Vector2 pos, Vector2 size, UnityAction<float> onChange)
+        {
+            var hit = Img(parent, Color.clear, false); // 누르는 영역
+            hit.gameObject.name = "Slider";
+            var root = hit.rectTransform;
+            Place(root, new Vector2(0, 0.5f), pos, size);
+            var track = Img(root, KeycapTier.Hex("#22264A"), true, 0.4f).rectTransform;
+            Anchors(track, 0, 0.5f, 1, 0.5f);
+            track.sizeDelta = new Vector2(0, 22);
+            track.GetComponent<Image>().raycastTarget = false;
+            var fillArea = Rect("Fill Area", root);
+            Anchors(fillArea, 0, 0.5f, 1, 0.5f);
+            fillArea.sizeDelta = new Vector2(0, 22);
+            var fillImg = Img(fillArea, fill, true, 0.4f);
+            fillImg.raycastTarget = false;
+            fillImg.rectTransform.sizeDelta = Vector2.zero;
+            var handleArea = Rect("Handle Area", root);
+            Anchors(handleArea, 0, 0.5f, 1, 0.5f);
+            handleArea.sizeDelta = new Vector2(-50, 22); // 손잡이가 양 끝에서 삐져나가지 않게
+            var handle = Img(handleArea, Color.white, true, 2f);
+            handle.rectTransform.sizeDelta = new Vector2(54, 32); // 높이 22 + 32 = 54
+            AddOutline(handle, 2f);
+            var s = root.gameObject.AddComponent<Slider>();
+            s.fillRect = fillImg.rectTransform;
+            s.handleRect = handle.rectTransform;
+            s.targetGraphic = handle;
+            s.direction = Slider.Direction.LeftToRight;
+            s.minValue = 0; s.maxValue = 1;
+            s.navigation = new Navigation { mode = Navigation.Mode.None };
+            s.SetValueWithoutNotify(Mathf.Clamp01(value));
+            if (onChange != null) s.onValueChanged.AddListener(onChange);
+            return s;
+        }
+
         public static void AddOutline(Graphic g, float dist = 3f)
         {
             var o = g.gameObject.AddComponent<Outline>();
