@@ -116,8 +116,11 @@ namespace KeycapIdle
         // ── 장인 게이지 (천장): 실패할수록 차오르고, 가득 차면(100) 다음 강화 1번은 무조건 성공 ──
         // 게이지가 차는 동안에는 성공 확률을 올려 주지 않아요. 가득 찼을 때만 성공을 보장해요.
 
-        /// <summary>실패 1번에 차는 게이지(%). 어려운 단계일수록 조금씩 차지만 최소 15% (7번 실패하면 무조건 성공).</summary>
-        public static float GaugeFillPerFail(int level) => Mathf.Max(15f, Mathf.Round(SuccessChance(level) * 80f));
+        /// <summary>
+        /// 실패 1번에 차는 게이지(%) = 성공 확률 x 40 (최소 6%). 쉬운 단계는 3번, +12는 5번, +20은 9번, +29는 15번 실패하면 가득.
+        /// (2026-12-15: 성공 확률 x 80, 최소 15% 에서 절반으로 줄였어요. 너무 빨리 차서 게임이 짧아졌어요)
+        /// </summary>
+        public static float GaugeFillPerFail(int level) => Mathf.Max(6f, Mathf.Round(SuccessChance(level) * 40f));
 
         // ── 강화 도우미 아이템 (TP로 구매, 1개씩 보유) ──
         public const float LubeBonus = 0.10f; // 윤활유: 다음 강화 성공 확률 +10%p
