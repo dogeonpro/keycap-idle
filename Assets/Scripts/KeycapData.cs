@@ -291,6 +291,7 @@ namespace KeycapIdle
 
         // 설정
         public bool soundOff;        // 소리 끄기
+        public bool vibeOff;         // 진동 끄기
 
         public static SaveData NewGame()
         {

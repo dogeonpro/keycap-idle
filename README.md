@@ -203,6 +203,14 @@ Unity 6 (6000.7) 프로젝트 · 세로 화면 모바일 · 누르기 + 강화 �
 
 ![광고 패스](docs/images/ad_pass.png)
 
+## 설정·폰 기본기
+- 오른쪽 위 **설정**: 효과음 켜기/끄기, 진동 켜기/끄기, 광고 패스 (보러 가기 / 예전에 산 것 다시 받기), 버전
+- **진동** (`Haptics.cs`): 누를 때 아주 짧게 톡, 강화 성공 톡톡, 실패 톡, 부서지면 쿵. 안드로이드 진동기를 직접 불러 몇 밀리초만 울려요
+- **노치·제스처 줄 피하기**: 화면을 `Screen.safeArea` 안에 그리고, 노치 부분은 윗줄 색으로 채워요
+- **뒤로 가기 버튼**: 창이 열려 있으면 닫고, 아무 창도 없으면 "게임을 그만할까요?"
+
+![설정·폰 기본기](docs/images/app_basics.png)
+
 ## 밸런스 바꾸기
 `Assets/Scripts/KeycapData.cs` 에 모두 모여 있습니다.
 - `SuccessRate` : 단계별 성공 확률(%)
@@ -224,6 +232,7 @@ Unity 6 (6000.7) 프로젝트 · 세로 화면 모바일 · 누르기 + 강화 �
 | `Scripts/TapArea.cs` | 누르는 순간 반응 (연타) |
 | `Scripts/SoundSynth.cs` | 효과음 코드 합성 (나중에 실제 녹음으로 교체 추천) |
 | `Scripts/AdService.cs` | 보상형 광고 자리 (지금은 테스트 화면). 광고 패스가 있으면 바로 보상 |
+| `Scripts/Haptics.cs` | 짧은 진동 (안드로이드) |
 | `Scripts/IAPService.cs` | 앱 안 결제 (광고 패스). 안드로이드는 구글 플레이, PC는 테스트 결제 |
 | `Scripts/UI.cs` | UI 만들기 도우미, 색상표 |
 | `Editor/ProjectSetup.cs` | 상단 메뉴 **Keycap → 세이브 데이터 초기화** 등 |

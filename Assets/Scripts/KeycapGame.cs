@@ -90,6 +90,7 @@ namespace KeycapIdle
             Load();
             InitPurchases();
             AudioListener.volume = data.soundOff ? 0f : 1f;
+            Haptics.Off = data.vibeOff;
             BuildUI();
             RefreshKeycap();
             RefreshHud();
@@ -105,6 +106,7 @@ namespace KeycapIdle
         {
             float dt = Time.deltaTime;
             if (boostLeft > 0) boostLeft = Mathf.Max(0, boostLeft - dt);
+            ApplySafeArea();
             UpdateEventBubble(dt);
             UpdateBoostFire(dt);
             data.points += AutoRate() * dt;
@@ -146,7 +148,7 @@ namespace KeycapIdle
         void HandleKeyboard()
         {
 #if ENABLE_LEGACY_INPUT_MANAGER
-            if (Input.GetKeyDown(KeyCode.Escape)) { DismissPanel(); return; }
+            if (Input.GetKeyDown(KeyCode.Escape)) { if (openPanel != null) DismissPanel(); else AskQuit(); return; } // 안드로이드 뒤로 가기
             if (!Input.anyKeyDown || openPanel != null) return;
             if (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2)) return;
             if (Input.touchCount > 0) return;
@@ -355,6 +357,7 @@ namespace KeycapIdle
                     data.capBest[data.capKind] = Math.Max(data.capBest[data.capKind], data.level);
                     if (KeycapData.SuccessChance(from) < 1f) data.gauge = 0; // 원래 100%인 단계에선 게이지를 아껴 둠
                     Play(successClip);
+                    Haptics.Success();
                     Punch(-0.18f);
                     if (cap3d != null) cap3d.Spin();
                     BigResult(guaranteed ? "장인의 손길!" : "강화 성공!", guaranteed ? Palette.Yellow : Palette.Green);
@@ -365,6 +368,7 @@ namespace KeycapIdle
                 case EnhanceResult.Keep:
                     data.gauge = Mathf.Min(100f, data.gauge + KeycapData.GaugeFillPerFail(from) * Auras.GaugeMult(data) * CapKinds.GaugeMult(data));
                     Play(errorClip);
+                    Haptics.Fail();
                     if (shieldUsed)
                     {
                         BigResult("보호 테이프 발동!", Palette.Purple);
@@ -375,6 +379,7 @@ namespace KeycapIdle
                     break;
                 case EnhanceResult.Break:
                     Play(crashClip);
+                    Haptics.Break();
                     data.breakCount++;
                     data.gauge = 0;
                     Shards(from);
@@ -778,6 +783,7 @@ namespace KeycapIdle
         /// <summary>키캡을 누를 때: 축 소리 + 키캡 종류 소리 (말랑은 '뽀용', 타자기는 '탁'… 가끔 '띵', '냥', '크앙').</summary>
         void PlayTap()
         {
+            Haptics.Tap();
             int k = data.capKind;
             if (!kindClipsMade[k])
             {
@@ -890,17 +896,47 @@ namespace KeycapIdle
             bg.sprite = GradientSprite(KeycapTier.Hex("#2C3166"), KeycapTier.Hex("#0F1126")); // 위는 밝은 남색, 아래는 어두운 밤색
             UI.Stretch(bg.rectTransform);
 
-            BuildTopBar(root);
-            BuildKeycap(root);
-            BuildInfo(root);
-            BuildBottom(root);
+            // 노치(카메라 구멍)·아래 제스처 줄을 피한 안전한 영역 안에 화면을 그려요.
+            // 노치 부분은 윗줄과 같은 색으로 채워서 이어져 보이게.
+            notchFill = UI.Img(root, KeycapTier.Hex("#191B38"), false).rectTransform;
+            notchFill.GetComponent<Image>().raycastTarget = false;
+            safeRoot = UI.Rect("Safe", root);
+            UI.Stretch(safeRoot);
+            ApplySafeArea();
 
-            effectsLayer = UI.Rect("Effects", root);
+            BuildTopBar(safeRoot);
+            BuildKeycap(safeRoot);
+            BuildInfo(safeRoot);
+            BuildBottom(safeRoot);
+
+            effectsLayer = UI.Rect("Effects", safeRoot);
             UI.Stretch(effectsLayer);
-            BuildTutorial(root);
-            BuildToast(root);
-            panelLayer = UI.Rect("Panels", root);
+            BuildTutorial(safeRoot);
+            BuildToast(safeRoot);
+            panelLayer = UI.Rect("Panels", root); // 창의 어두운 배경은 화면 전체를 덮어요
             UI.Stretch(panelLayer);
+        }
+
+        RectTransform safeRoot, notchFill;
+        Rect lastSafe;
+        Vector2Int lastScreen;
+        static Rect? testSafeArea; // 테스트용: 노치 있는 폰 흉내
+
+        /// <summary>Screen.safeArea 에 맞춰 화면 영역을 줄여요 (바뀔 때만).</summary>
+        void ApplySafeArea()
+        {
+            if (safeRoot == null) return;
+            var sa = testSafeArea ?? Screen.safeArea;
+            var scr = new Vector2Int(Screen.width, Screen.height);
+            if (sa == lastSafe && scr == lastScreen) return;
+            lastSafe = sa; lastScreen = scr;
+            if (scr.x <= 0 || scr.y <= 0) return;
+            var min = new Vector2(sa.xMin / scr.x, sa.yMin / scr.y);
+            var max = new Vector2(sa.xMax / scr.x, sa.yMax / scr.y);
+            safeRoot.anchorMin = min; safeRoot.anchorMax = max;
+            safeRoot.offsetMin = safeRoot.offsetMax = Vector2.zero;
+            notchFill.anchorMin = new Vector2(0, max.y); notchFill.anchorMax = Vector2.one;
+            notchFill.offsetMin = notchFill.offsetMax = Vector2.zero;
         }
 
         /// <summary>위 → 아래 색이 부드럽게 바뀌는 그림.</summary>
@@ -934,10 +970,9 @@ namespace KeycapIdle
             subText = UI.Label(bar, "", 36, Palette.SubText);
             UI.Place(subText.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -150), new Vector2(1040, 55));
 
-            // 소리 켜기/끄기 (오른쪽 위 작은 버튼)
-            soundBtn = UI.Btn(bar, "", Palette.Plate, 28, ToggleSound);
+            // 설정 (오른쪽 위 작은 버튼): 소리, 진동, 광고 패스, 버전
+            soundBtn = UI.Btn(bar, "설정", Palette.Plate, 30, OpenSettings);
             UI.Place(soundBtn.Image.rectTransform, new Vector2(1, 1), new Vector2(-18, -18), new Vector2(124, 88));
-            RefreshSoundBtn();
 
             // [테스트용] 초기화 버튼 (왼쪽 위). 출시 전에 ShowTestResetButton = false
             if (ShowTestResetButton)
@@ -963,10 +998,11 @@ namespace KeycapIdle
             var yes = UI.Btn(win, "초기화", Palette.Pink, 44, () =>
             {
                 ClosePanel();
-                bool soundOff = data.soundOff, pass = data.adPass;
+                bool soundOff = data.soundOff, vibeOff = data.vibeOff, pass = data.adPass;
                 PlayerPrefs.DeleteKey(SaveKey);
                 data = SaveData.NewGame();
                 data.soundOff = soundOff;
+                data.vibeOff = vibeOff;
                 data.adPass = pass; // 산 상품은 초기화해도 그대로
                 boostLeft = 0;
                 Save();
@@ -977,20 +1013,79 @@ namespace KeycapIdle
             UI.Place(yes.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 60), new Vector2(400, 150));
         }
 
-        void ToggleSound()
+        // ───────────────────────── 설정 창 ─────────────────────────
+
+        void OpenSettings()
         {
-            data.soundOff = !data.soundOff;
-            AudioListener.volume = data.soundOff ? 0f : 1f;
-            if (!data.soundOff) Play(coinClip);
-            RefreshSoundBtn();
-            Toast(data.soundOff ? "소리를 껐어요" : "소리를 켰어요", 1.2f);
-            Save();
+            if (challenge != null) return;
+            var win = OpenPanel("설정", 1180);
+
+            SettingRow(win, 0, "효과음", "키캡 소리, 강화 소리", !data.soundOff, () =>
+            {
+                data.soundOff = !data.soundOff;
+                AudioListener.volume = data.soundOff ? 0f : 1f;
+                if (!data.soundOff) Play(coinClip);
+                Save();
+                OpenSettings();
+            });
+            SettingRow(win, 1, "진동", "누를 때 톡, 강화할 때 톡톡", !data.vibeOff, () =>
+            {
+                data.vibeOff = !data.vibeOff;
+                Haptics.Off = data.vibeOff;
+                Haptics.Success();
+                Save();
+                OpenSettings();
+            });
+
+            // 광고 패스
+            var row = UI.Img(win, Palette.Row).rectTransform;
+            UI.Place(row, new Vector2(0.5f, 1), new Vector2(0, -150 - 2 * 205), new Vector2(860, 185));
+            var ic = IconImage(row, "adpass");
+            UI.Place(ic.rectTransform, new Vector2(0, 0.5f), new Vector2(20, 0), new Vector2(140, 140));
+            var t = UI.Label(row, "광고 패스", 40, Color.white, TextAnchor.MiddleLeft);
+            UI.Place(t.rectTransform, new Vector2(0, 0.5f), new Vector2(175, 30), new Vector2(330, 60));
+            var d = UI.Label(row, data.adPass ? "<color=#5FE0A0>사용 중이에요!</color>" : "광고 없이 보상 바로 받기", 28, Palette.SubText, TextAnchor.MiddleLeft, FontStyle.Normal);
+            UI.Place(d.rectTransform, new Vector2(0, 0.5f), new Vector2(175, -32), new Vector2(380, 50));
+            UI.BestFit(d, 18);
+            if (!data.adPass)
+            {
+                var see = UI.Btn(row, "보러 가기", Palette.Green, 32, () => ShowStoreTab(2));
+                UI.Place(see.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(260, 120));
+            }
+
+            var restore = UI.Btn(win, "예전에 산 것 다시 받기", Palette.Row, 32, () =>
+                IAPService.Restore(ok => Toast(ok ? (data.adPass ? "광고 패스가 이미 있어요!" : "산 기록을 찾고 있어요.\n있으면 곧 들어와요!") : "다시 받기를 하지 못했어요.\n잠시 뒤 다시 해 보세요")));
+            UI.Place(restore.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -780), new Vector2(600, 100));
+
+            var ver = UI.Label(win, $"키캡키우기 v{Application.version}", 28, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
+            UI.Place(ver.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -905), new Vector2(800, 44));
         }
 
-        void RefreshSoundBtn()
+        /// <summary>설정 한 줄: 이름, 설명, [켜짐/꺼짐] 버튼.</summary>
+        void SettingRow(RectTransform win, int index, string title, string desc, bool on, UnityEngine.Events.UnityAction toggle)
         {
-            soundBtn.Label.text = data.soundOff ? "소리\n<size=22>꺼짐</size>" : "소리\n<size=22>켜짐</size>";
-            soundBtn.Image.color = data.soundOff ? Palette.Disabled : Palette.Plate;
+            var row = UI.Img(win, Palette.Row).rectTransform;
+            UI.Place(row, new Vector2(0.5f, 1), new Vector2(0, -150 - index * 205), new Vector2(860, 185));
+            var t = UI.Label(row, title, 42, Color.white, TextAnchor.MiddleLeft);
+            UI.Place(t.rectTransform, new Vector2(0, 0.5f), new Vector2(40, 30), new Vector2(420, 60));
+            var d = UI.Label(row, desc, 28, Palette.SubText, TextAnchor.MiddleLeft, FontStyle.Normal);
+            UI.Place(d.rectTransform, new Vector2(0, 0.5f), new Vector2(40, -32), new Vector2(460, 50));
+            UI.BestFit(d, 18);
+            var b = UI.Btn(row, on ? "켜짐" : "꺼짐", on ? Palette.Green : Palette.Disabled, 40, toggle);
+            UI.Place(b.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(260, 120));
+        }
+
+        /// <summary>안드로이드 뒤로 가기 (창이 없을 때): 그만할지 물어봐요.</summary>
+        void AskQuit()
+        {
+            if (enhancing || challenge != null) return;
+            var win = OpenPanel("게임을 그만할까요?", 620, false);
+            var msg = UI.Label(win, "TP와 키캡은 저장돼요.\n<size=32><color=#B8BEE8>다음에 오면 이어서 할 수 있어요</color></size>", 40, Color.white);
+            UI.Place(msg.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -150), new Vector2(860, 200));
+            var no = UI.Btn(win, "계속하기", Palette.Green, 44, ClosePanel);
+            UI.Place(no.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 50), new Vector2(400, 140));
+            var yes = UI.Btn(win, "그만하기", Palette.Disabled, 44, () => { Save(); Application.Quit(); });
+            UI.Place(yes.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 50), new Vector2(400, 140));
         }
 
         void BuildKeycap(RectTransform root)
