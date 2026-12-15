@@ -356,7 +356,7 @@ namespace KeycapIdle
             bool guaranteed = data.gauge >= 100f;
             var result = Roll(from, data.gauge, data.lube, data.hammerBonus, CapKinds.BreakMult(data));
             if (testForce != 0) { result = (EnhanceResult)(testForce - 1); testForce = 0; } // 테스트용
-            bool shieldUsed = false, repaired = false;
+            bool shieldUsed = false;
             if (result == EnhanceResult.Break && data.shield)
             {
                 result = EnhanceResult.Keep;
@@ -425,10 +425,9 @@ namespace KeycapIdle
                     Shards(from);
                     if (data.repairKit)
                     {
-                        // 수리 키트: +0까지 떨어지지 않고 5단계만 내려감
+                        // 수리 키트: +0까지 떨어지지 않고 몇 단계만 내려감 (높을수록 많이)
                         data.repairKit = false;
-                        data.level = Mathf.Max(0, from - KeycapData.RepairDrop);
-                        repaired = true;
+                        data.level = Mathf.Max(0, from - KeycapData.RepairDrop(from));
                         BigResult("수리 키트 발동!", KeycapTier.Hex("#FF8A8A"));
                         Toast($"부서졌지만 수리 키트로 고쳤어요!\n+{from} → +{data.level}", 3f);
                     }
@@ -447,7 +446,6 @@ namespace KeycapIdle
             yield return new WaitForSeconds(0.25f);
             enhancing = false;
             RefreshHud();
-            if (result == EnhanceResult.Break && !repaired) OfferRevive(from);
         }
 
         /// <summary>+20부터 이름이 반짝반짝, +30은 무지개색.</summary>
@@ -591,7 +589,7 @@ namespace KeycapIdle
                 data.maxFailStreak = Math.Max(data.maxFailStreak, data.failStreak);
                 data.breakCount++;
                 data.shield = false;
-                if (data.repairKit) { data.repairKit = false; data.level = Mathf.Max(0, from - KeycapData.RepairDrop); }
+                if (data.repairKit) { data.repairKit = false; data.level = Mathf.Max(0, from - KeycapData.RepairDrop(from)); }
                 else data.level = 0;
                 pendingMsg = $"지난번 강화 결과는... 파괴\n+{from} → +{data.level}";
             }
@@ -762,7 +760,7 @@ namespace KeycapIdle
 
             var body = UI.Label(card,
                 "광고 없이 보상을 <color=#FFE066>바로</color> 받아요\n" +
-                "<size=30><color=#B8BEE8>2배 타임 · 꾸러미 · 되살리기 · 출석 · 도구</color></size>\n\n" +
+                "<size=30><color=#B8BEE8>2배 타임 · 꾸러미 · 출석 · 도구</color></size>\n\n" +
                 "<color=#5FE0A0>한 번만 사면 계속!</color>\n<size=30><color=#B8BEE8>매달 나가는 돈이 없어요 · 앱을 다시 깔아도 돌아와요</color></size>",
                 40, Color.white, TextAnchor.UpperCenter, FontStyle.Normal);
             UI.Place(body.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -320), new Vector2(820, 300));
@@ -851,11 +849,11 @@ namespace KeycapIdle
                 hammerLow ? $"장인의 망치는 +{KeycapData.HammerFromLevel}부터 쓸 수 있어요!" : "지금은 성공 확률이 이미 100%라\n망치가 필요 없어요!",
                 hammerReady ? "준비됨" : null, tool: 2);
 
-            // 4. 수리 키트 (+15부터): 부서지면 +0 대신 5단계만 내려감
+            // 4. 수리 키트 (+15부터): 부서지면 +0 대신 몇 단계만 내려감 (+15~19는 1, +20~24는 2, +25부터 3)
             r = StoreRow(win, 3, "repair", "수리 키트", data.repairKit ? "<color=#FF8A8A>챙겨 둠!</color>\n부서지면 고쳐 줘요"
-                : lowLevel ? $"<color=#FF8A8A>{from}</color>부터 살 수 있어요" : $"부서져도 +0 대신\n<color=#FF8A8A>{KeycapData.RepairDrop}단계</color>만 내려가요");
+                : lowLevel ? $"<color=#FF8A8A>{from}</color>부터 살 수 있어요" : $"부서져도 +0 대신 <color=#FF8A8A>{KeycapData.RepairDrop(lv)}단계</color>만\n<size=26>높을수록 더 내려가요 (최대 3단계)</size>");
             StoreButtons(r, data.repairKit || max, KeycapData.RepairCost(lv), KeycapTier.Hex("#D8404E"),
-                () => GetRepair("수리 키트를 챙겼어요!\n부서지면 5단계만 내려가요"), () => GetRepair("수리 키트 획득!\n부서지면 5단계만 내려가요"),
+                () => GetRepair($"수리 키트를 챙겼어요!\n지금 부서지면 {KeycapData.RepairDrop(data.level)}단계만 내려가요"), () => GetRepair($"수리 키트 획득!\n지금 부서지면 {KeycapData.RepairDrop(data.level)}단계만 내려가요"),
                 lowLevel ? from + "부터" : null, $"수리 키트는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요", tool: 3);
 
             // 5. 오버클럭 칩: 10분 동안 자동 타건기 2배
@@ -982,56 +980,111 @@ namespace KeycapIdle
             float goldLo = UnityEngine.Random.Range(55f, 86f - goldW);
             float goldHi = goldLo + goldW;
             float rate = Mathf.Lerp(34f, 44f, hard);
+            float chance0 = KeycapData.EffectiveChance(lv, data.gauge, data.lube, 0f);
+            var tier = KeycapData.Tier(lv);
 
-            var desc = UI.Label(win, "화면을 <color=#FFB347>꾹</color> 누르면 불이 뜨거워져요.\n<color=#FFE066>금색 칸</color>에서 손을 떼세요!", 40, Color.white);
-            UI.Place(desc.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -140), new Vector2(880, 120));
+            // 위: 무엇을 강화하는지 + 확률이 얼마나 오르는지
+            var head = UI.Label(win, $"<color=#FFFFFF>+{lv}</color>  →  <color=#FFE066>+{lv + 1}</color>  강화 준비", 48, Palette.Yellow);
+            UI.AddOutline(head, 3);
+            UI.Place(head.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -125), new Vector2(880, 70));
+            var chanceTxt = UI.Label(win, $"성공 확률 {NumberFormat.Percent(chance0)}  →  최대 <color=#FFB347>{NumberFormat.Percent(Mathf.Min(1f, chance0 + KeycapData.HammerPerfect))}</color>", 34, KeycapTier.Hex("#B8BEE8"));
+            UI.Place(chanceTxt.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -192), new Vector2(880, 50));
 
-            // 온도계
-            const float barH = 600f, barW = 150f;
-            var bar = UI.Img(win, KeycapTier.Hex("#1B1E3C"), true, 1.2f).rectTransform;
-            UI.Place(bar, new Vector2(0.5f, 1), new Vector2(-200, -290), new Vector2(barW, barH));
-            var good = UI.Img(bar, new Color(1f, 0.93f, 0.45f, 0.35f), false).rectTransform;
+            // 가운데: 대장간 무대 (온도 막대 + 모루 위 키캡 + 망치)
+            const float stageH = 640f;
+            var stage = UI.Img(win, KeycapTier.Hex("#14162E"), true, 1.4f).rectTransform;
+            UI.Place(stage, new Vector2(0.5f, 1), new Vector2(0, -260), new Vector2(860, stageH));
+            stage.GetComponent<Image>().raycastTarget = false;
+            var glow = UI.Img(stage, new Color(1f, 0.55f, 0.15f, 0f), true, 6f); // 뜨거워지면 키캡 뒤가 붉게 빛나요
+            glow.raycastTarget = false;
+            UI.Place(glow.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(110, -20), new Vector2(300, 300));
+
+            // 온도 막대 (왼쪽)
+            const float barH = 500f, barW = 84f;
+            var bar = UI.Img(stage, KeycapTier.Hex("#0B0C1E"), true, 2f).rectTransform;
+            bar.GetComponent<Image>().raycastTarget = false;
+            UI.Place(bar, new Vector2(0.5f, 0.5f), new Vector2(-300, 0), new Vector2(barW, barH));
+            var good = UI.Img(bar, new Color(1f, 0.93f, 0.45f, 0.3f), false).rectTransform;
             UI.Anchors(good, 0, (goldLo - goodW) / 100f, 1, (goldHi + goodW) / 100f);
             good.offsetMin = good.offsetMax = Vector2.zero;
-            var gold = UI.Img(bar, new Color(1f, 0.78f, 0.2f, 0.85f), false).rectTransform;
+            var gold = UI.Img(bar, new Color(1f, 0.8f, 0.22f, 0.9f), false).rectTransform;
             UI.Anchors(gold, 0, goldLo / 100f, 1, goldHi / 100f);
             gold.offsetMin = gold.offsetMax = Vector2.zero;
-            var fill = UI.Img(bar, Color.white, true, 1.2f);
-            fill.rectTransform.anchorMin = new Vector2(0.18f, 0);
-            fill.rectTransform.anchorMax = new Vector2(0.82f, 0);
-            fill.rectTransform.offsetMin = fill.rectTransform.offsetMax = Vector2.zero;
+            var fill = UI.Img(bar, Color.white, true, 2f);
             fill.raycastTarget = false;
+            fill.rectTransform.anchorMin = new Vector2(0.2f, 0);
+            fill.rectTransform.anchorMax = new Vector2(0.8f, 0);
+            fill.rectTransform.offsetMin = new Vector2(0, 8); fill.rectTransform.offsetMax = Vector2.zero;
             var mark = UI.Img(bar, Color.white, false).rectTransform; // 지금 온도 줄
-            mark.anchorMin = new Vector2(-0.12f, 0); mark.anchorMax = new Vector2(1.12f, 0);
+            mark.anchorMin = new Vector2(-0.15f, 0); mark.anchorMax = new Vector2(1.15f, 0);
             mark.sizeDelta = new Vector2(0, 8);
-            var goldTxt = UI.Label(win, "여기!", 34, Palette.Yellow);
-            UI.AddOutline(goldTxt, 3);
-            UI.Place(goldTxt.rectTransform, new Vector2(0.5f, 1), new Vector2(-55, -290 - barH * (1f - (goldLo + goldHi) / 200f) + 25), new Vector2(120, 50));
-            var bulb = UI.Img(win, KeycapTier.Hex("#FFD25A"), true, 6f);
-            UI.Place(bulb.rectTransform, new Vector2(0.5f, 1), new Vector2(-200, -290 - barH + 20), new Vector2(200, 200));
-            bulb.raycastTarget = false;
+            float barBottom = -barH / 2f;
+            var tagGold = UI.Label(stage, "+5%", 32, Palette.Yellow);
+            UI.AddOutline(tagGold, 3);
+            UI.Place(tagGold.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(-195, barBottom + barH * (goldLo + goldHi) / 200f), new Vector2(110, 44));
+            var tagGood = UI.Label(stage, "+2%", 26, KeycapTier.Hex("#E8D98A"));
+            UI.Place(tagGood.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(-200, barBottom + barH * (goldHi + goodW / 2f) / 100f), new Vector2(100, 36));
+            var fireTxt = UI.Label(stage, "불 세기", 26, KeycapTier.Hex("#8C92C8"));
+            UI.Place(fireTxt.rectTransform, new Vector2(0.5f, 0), new Vector2(-300, 14), new Vector2(160, 40));
 
-            // 꾹 누르는 큰 버튼 (창 어디를 눌러도 됨)
-            var holdImg = UI.Img(win, Color.clear, false);
+            // 모루와 키캡 (오른쪽)
+            var anvilTop = UI.Img(stage, KeycapTier.Hex("#5A5F7A"), true, 0.8f);
+            anvilTop.raycastTarget = false;
+            UI.Place(anvilTop.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(110, -150), new Vector2(380, 64));
+            var anvilFoot = UI.Img(stage, KeycapTier.Hex("#3D4157"), true, 0.8f);
+            anvilFoot.raycastTarget = false;
+            UI.Place(anvilFoot.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(110, -225), new Vector2(200, 90));
+            var capRt = UI.Rect("ForgeCap", stage);
+            capRt.pivot = new Vector2(0.5f, 0f);
+            capRt.anchorMin = capRt.anchorMax = new Vector2(0.5f, 0.5f);
+            capRt.anchoredPosition = new Vector2(110, -118); capRt.sizeDelta = new Vector2(220, 190);
+            var capSide = UI.Img(capRt, tier.Side, true, 1.2f);
+            capSide.raycastTarget = false;
+            UI.Stretch(capSide.rectTransform);
+            var capTop = UI.Img(capRt, tier.Top, true, 1.2f);
+            capTop.raycastTarget = false;
+            UI.Anchors(capTop.rectTransform, 0.1f, 0.22f, 0.9f, 0.95f);
+            capTop.rectTransform.offsetMin = capTop.rectTransform.offsetMax = Vector2.zero;
+            var capTxt = UI.Label(capTop.transform, "+" + lv, 54, tier.Text);
+            UI.Stretch(capTxt.rectTransform);
+
+            // 망치: 손잡이 끝을 축으로 들었다가 내리쳐요
+            var hammerRt = UI.Rect("ForgeHammer", stage);
+            hammerRt.anchorMin = hammerRt.anchorMax = new Vector2(0.5f, 0.5f);
+            hammerRt.pivot = new Vector2(0.5f, 0.5f);
+            hammerRt.anchoredPosition = new Vector2(320, -80); hammerRt.sizeDelta = Vector2.zero;
+            var hammer = IconImage(hammerRt, "hammer");
+            hammer.rectTransform.pivot = new Vector2(0.78f, 0.22f); // 손잡이 끝
+            hammer.rectTransform.anchorMin = hammer.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+            hammer.rectTransform.anchoredPosition = Vector2.zero;
+            hammer.rectTransform.sizeDelta = new Vector2(270, 270);
+            const float restAngle = -18f, raisedAngle = -45f, hitAngle = 14f;
+            hammerRt.localRotation = Quaternion.Euler(0, 0, restAngle);
+
+            var flash = UI.Img(stage, new Color(1f, 0.95f, 0.8f, 0f), true, 1.4f);
+            flash.raycastTarget = false;
+            UI.Stretch(flash.rectTransform);
+            var bang = UI.Label(stage, "", 96, Palette.Yellow);
+            UI.AddOutline(bang, 5);
+            UI.Place(bang.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(110, 170), new Vector2(500, 130));
+
+            // 아래: 결과 / 꾹 누르기 버튼 / 망치 없이 강화
+            var result = UI.Label(win, "", 50, Color.white);
+            UI.AddOutline(result, 4);
+            UI.Place(result.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -920), new Vector2(900, 150));
+
+            var holdImg = UI.Img(win, Color.clear, false); // 창 어디를 눌러도 돼요
             UI.Stretch(holdImg.rectTransform);
             var hold = holdImg.gameObject.AddComponent<HoldArea>();
-            var btn = UI.Img(win, KeycapTier.Hex("#C8822E"), true, 3f);
+            var btn = UI.Img(win, KeycapTier.Hex("#E8892E"), true, 2f);
             btn.raycastTarget = false;
-            UI.Place(btn.rectTransform, new Vector2(0.5f, 1), new Vector2(190, -470), new Vector2(380, 380));
-            UI.AddOutline(btn, 5f);
-            var ic = IconImage(btn.transform, "hammer");
-            UI.Place(ic.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -30), new Vector2(200, 200));
-            var btnTxt = UI.Label(btn.transform, "꾹 누르기", 44, Color.white);
-            UI.Place(btnTxt.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(360, 70));
+            UI.AddOutline(btn, 4f);
+            UI.Place(btn.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -935), new Vector2(760, 160));
+            var btnTxt = UI.Label(btn.transform, "꾹 눌러서 달구기\n<size=30>금색 칸에서 손을 떼면 쾅!</size>", 46, Color.white);
+            UI.Stretch(btnTxt.rectTransform);
             UI.AddOutline(btnTxt, 3);
-            var tempTxt = UI.Label(win, "0°", 64, Color.white);
-            UI.AddOutline(tempTxt, 4);
-            UI.Place(tempTxt.rectTransform, new Vector2(0.5f, 1), new Vector2(190, -880), new Vector2(380, 90));
-            var result = UI.Label(win, "", 54, Color.white);
-            UI.AddOutline(result, 4);
-            UI.Place(result.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 50), new Vector2(900, 150));
-            var later = UI.Btn(win, "망치 없이 강화", Palette.Disabled, 36, EnhanceAfterForge);
-            UI.Place(later.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(400, 110));
+            var later = UI.Btn(win, "망치 없이 강화하기", KeycapTier.Hex("#3A3F66"), 32, EnhanceAfterForge);
+            UI.Place(later.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 50), new Vector2(420, 96));
 
             var panel = openPanel;
             float temp = 0f, tickT = 0f;
@@ -1060,17 +1113,20 @@ namespace KeycapIdle
                     if (tickT <= 0) { tickT = 0.07f; sfx.pitch = 0.7f + temp / 100f * 1.3f; sfx.PlayOneShot(tickClip, 0.6f); sfx.pitch = 1f; }
                 }
                 float k = temp / 100f;
-                fill.rectTransform.anchorMax = new Vector2(0.82f, Mathf.Max(0.02f, k));
+                fill.rectTransform.anchorMax = new Vector2(0.8f, Mathf.Max(0.03f, k));
                 var c = k < 0.5f ? Color.Lerp(KeycapTier.Hex("#FFD25A"), KeycapTier.Hex("#FF9A3C"), k * 2f) : Color.Lerp(KeycapTier.Hex("#FF9A3C"), KeycapTier.Hex("#FF3B30"), (k - 0.5f) * 2f);
-                fill.color = c; bulb.color = c;
-                float pulse = 1f + (started ? 0.06f * Mathf.Sin(Time.unscaledTime * (8f + 20f * k)) * k : 0f);
-                bulb.rectTransform.localScale = new Vector3(pulse, pulse, 1);
-                mark.anchorMin = new Vector2(-0.12f, k); mark.anchorMax = new Vector2(1.12f, k);
-                float shake = k > 0.85f ? (k - 0.85f) * 60f : 0f;
-                bar.anchoredPosition = new Vector2(-200 + UnityEngine.Random.Range(-shake, shake), -290);
-                btn.rectTransform.localScale = Vector3.one * (held ? 0.93f : 1f);
-                tempTxt.text = Mathf.RoundToInt(temp * 12) + "°";
-                tempTxt.color = c;
+                fill.color = c;
+                mark.anchorMin = new Vector2(-0.15f, k); mark.anchorMax = new Vector2(1.15f, k);
+                glow.color = new Color(c.r, c.g, c.b, 0.28f * k);
+                glow.rectTransform.localScale = Vector3.one * (0.8f + 0.3f * k + (started ? 0.04f * Mathf.Sin(Time.unscaledTime * (6f + 18f * k)) : 0f));
+                capTop.color = Color.Lerp(tier.Top, c, 0.35f * k);
+                hammerRt.localRotation = Quaternion.Euler(0, 0, Mathf.Lerp(restAngle, raisedAngle, started ? Mathf.Min(1f, k * 1.6f + 0.25f) : 0f));
+                float shake = k > 0.85f ? (k - 0.85f) * 50f : 0f;
+                capRt.anchoredPosition = new Vector2(110 + UnityEngine.Random.Range(-shake, shake), -118);
+                btn.rectTransform.localScale = Vector3.one * (held ? 0.95f : 1f);
+                btnTxt.text = !started ? "꾹 눌러서 달구기\n<size=30>금색 칸에서 손을 떼면 쾅!</size>"
+                    : temp >= goldLo - goodW && temp <= goldHi + goodW ? "<color=#FFF3A0>지금이에요! 손을 떼요!</color>"
+                    : temp > goldHi + goodW ? "<color=#FFD0C0>너무 뜨거워져요!</color>" : "달구는 중...";
                 yield return null;
             }
             if (!started || openPanel != panel) { forging = false; yield break; } // "망치 없이 강화"
@@ -1080,15 +1136,86 @@ namespace KeycapIdle
             data.hammerBonus = bonus;
             Save();
             RefreshHud();
-            bar.anchoredPosition = new Vector2(-200, -290);
-            btn.rectTransform.localScale = Vector3.one;
-            if (bonus >= KeycapData.HammerPerfect) { result.text = "<color=#FFE066>완벽해요!</color>\n<size=40>다음 강화 성공 확률 +5%</size>"; Play(discoverClip); Haptics.Success(); }
-            else if (bonus > 0) { result.text = "<color=#7FE0A0>좋아요!</color>\n<size=40>다음 강화 성공 확률 +2%</size>"; Play(successClip); Haptics.Success(); }
-            else if (temp >= 100f) { result.text = "<color=#FF7B7B>앗, 너무 뜨거워요!</color>\n<size=40>이번엔 효과가 없어요</size>"; Play(errorClip); Haptics.Fail(); }
-            else { result.text = "<color=#B8BEE8>조금 미지근해요...</color>\n<size=40>이번엔 효과가 없어요</size>"; Play(errorClip); Haptics.Fail(); }
-            yield return new WaitForSecondsRealtime(1.8f);
+            btn.gameObject.SetActive(false);
+            capRt.anchoredPosition = new Vector2(110, -118);
+
+            // 쾅! 망치를 내리쳐요
+            float t0 = 0f;
+            float from = hammerRt.localEulerAngles.z > 180f ? hammerRt.localEulerAngles.z - 360f : hammerRt.localEulerAngles.z;
+            while (t0 < 0.12f) { t0 += Time.unscaledDeltaTime; hammerRt.localRotation = Quaternion.Euler(0, 0, Mathf.Lerp(from, hitAngle, t0 / 0.12f)); yield return null; }
+            bool hit = bonus > 0;
+            Color sparkC = bonus >= KeycapData.HammerPerfect ? Palette.Yellow : bonus > 0 ? KeycapTier.Hex("#FFB347") : KeycapTier.Hex("#9AA0C8");
+            sfx.PlayOneShot(crashClip, hit ? 0.5f : 0.25f);
+            if (hit) { Haptics.Success(); StartCoroutine(ForgeSparksCo(stage, new Vector2(110, -40), sparkC, bonus >= KeycapData.HammerPerfect ? 22 : 12)); }
+            else Haptics.Fail();
+            bang.text = bonus >= KeycapData.HammerPerfect ? "쾅!!" : bonus > 0 ? "쾅!" : temp >= 100f ? "치익..." : "틱...";
+            bang.color = sparkC;
+            var cap0 = capRt.localScale;
+            float t1 = 0f;
+            while (t1 < 0.45f)
+            {
+                t1 += Time.unscaledDeltaTime;
+                float u = t1 / 0.45f;
+                if (hit) flash.color = new Color(1f, 0.95f, 0.8f, 0.6f * (1f - u));
+                float sq = (1f - u) * (hit ? 0.22f : 0.08f) * Mathf.Cos(u * 18f);
+                capRt.localScale = new Vector3(1f + sq, 1f - sq, 1f);
+                stage.anchoredPosition = new Vector2(hit ? UnityEngine.Random.Range(-14f, 14f) * (1f - u) : 0f, -260);
+                bang.rectTransform.localScale = Vector3.one * (0.6f + 0.6f * Mathf.Min(1f, u * 4f));
+                hammerRt.localRotation = Quaternion.Euler(0, 0, Mathf.Lerp(hitAngle, hitAngle - 14f, Mathf.Sin(Mathf.Min(1f, u * 2f) * Mathf.PI)));
+                if (hit) capTop.color = Color.Lerp(Color.white, tier.Top, u);
+                yield return null;
+            }
+            capRt.localScale = cap0; stage.anchoredPosition = new Vector2(0, -260); flash.color = Color.clear;
+
+            float chance1 = Mathf.Min(1f, chance0 + bonus);
+            if (bonus >= KeycapData.HammerPerfect) { result.text = "<color=#FFE066>완벽해요!</color>  <size=40>성공 확률 +5%</size>"; Play(discoverClip); }
+            else if (bonus > 0) { result.text = "<color=#7FE0A0>좋아요!</color>  <size=40>성공 확률 +2%</size>"; Play(successClip); }
+            else if (temp >= 100f) { result.text = "<color=#FF7B7B>앗, 너무 뜨거워요!</color>\n<size=36>이번엔 효과가 없어요</size>"; Play(errorClip); }
+            else { result.text = "<color=#B8BEE8>조금 미지근해요...</color>\n<size=36>이번엔 효과가 없어요</size>"; Play(errorClip); }
+            // 성공 확률 숫자가 올라가요
+            float t2 = 0f;
+            while (t2 < 0.6f)
+            {
+                t2 += Time.unscaledDeltaTime;
+                float v = Mathf.Lerp(chance0, chance1, Mathf.SmoothStep(0, 1, t2 / 0.6f));
+                chanceTxt.text = bonus > 0 ? $"성공 확률 {NumberFormat.Percent(chance0)}  →  <color=#FFE066>{NumberFormat.Percent(v)}</color>" : $"성공 확률 {NumberFormat.Percent(chance0)} 그대로";
+                yield return null;
+            }
+            yield return new WaitForSecondsRealtime(1.2f);
             forging = false;
             if (openPanel == panel) EnhanceAfterForge(); // 바로 강화!
+        }
+
+        /// <summary>망치로 내리쳤을 때 튀는 불꽃.</summary>
+        IEnumerator ForgeSparksCo(RectTransform parent, Vector2 at, Color color, int count)
+        {
+            var parts = new RectTransform[count];
+            var vel = new Vector2[count];
+            for (int i = 0; i < count; i++)
+            {
+                var img = UI.Img(parent, i % 3 == 0 ? Color.white : color, true, 3f);
+                img.raycastTarget = false;
+                parts[i] = img.rectTransform;
+                float s = UnityEngine.Random.Range(12f, 26f);
+                UI.Place(parts[i], new Vector2(0.5f, 0.5f), at, new Vector2(s, s));
+                float a = UnityEngine.Random.Range(15f, 165f) * Mathf.Deg2Rad;
+                vel[i] = new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * UnityEngine.Random.Range(500f, 1100f);
+            }
+            float t = 0f;
+            while (t < 0.7f && parent != null)
+            {
+                float dt = Time.unscaledDeltaTime;
+                t += dt;
+                for (int i = 0; i < count; i++)
+                {
+                    if (parts[i] == null) continue;
+                    vel[i].y -= 2200f * dt;
+                    parts[i].anchoredPosition += vel[i] * dt;
+                    parts[i].localScale = Vector3.one * (1f - t / 0.7f);
+                }
+                yield return null;
+            }
+            for (int i = 0; i < count; i++) if (parts[i] != null) Destroy(parts[i].gameObject);
         }
 
         static float testForgeRelease = -1f; // 테스트용: 이 온도에서 손을 뗌 (0 = 금색 칸 가운데)
@@ -1178,43 +1305,6 @@ namespace KeycapIdle
         {
             sfx.pitch = 1f;
             sfx.PlayOneShot(c);
-        }
-
-        int RevivesLeft
-        {
-            get
-            {
-                if (data.reviveDay != Today) { data.reviveDay = Today; data.revivesUsed = 0; }
-                return Mathf.Max(0, KeycapData.RevivePerDay - data.revivesUsed);
-            }
-        }
-
-        /// <summary>키캡이 부서졌을 때: 광고 보고 되살리기 (하루 3번).</summary>
-        void OfferRevive(int lostLevel)
-        {
-            int left = RevivesLeft;
-            if (left <= 0 || lostLevel <= 0) return;
-            var win = OpenPanel("키캡이 부서졌어요...", 760, false);
-            var msg = UI.Label(win, AdText($"광고를 보면 <color=#FFE066>+{lostLevel} {KeycapData.Tier(lostLevel).Name} 키캡</color>을\n되살릴 수 있어요!\n<size=32><color=#B8BEE8>(오늘 {left}번 남음)</color></size>"), 42, Color.white);
-            UI.Place(msg.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -210), new Vector2(860, 220));
-            var no = UI.Btn(win, "새로 시작", Palette.Disabled, 42, ClosePanel);
-            UI.Place(no.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 60), new Vector2(400, 150));
-            var ad = UI.Btn(win, AdText("광고 보고\n되살리기!"), Palette.Orange, 44, () =>
-                AdService.ShowRewarded(this, panelLayer, () =>
-                {
-                    ClosePanel();
-                    if (data.level != 0) return; // 그 사이 다른 키캡으로 바뀌었으면 취소
-                    data.revivesUsed++;
-                    data.level = lostLevel;
-                    Play(successClip);
-                    if (cap3d != null) cap3d.Spin();
-                    BigResult("부활!", Palette.Yellow);
-                    Toast($"+{lostLevel} 키캡이 돌아왔어요!");
-                    RefreshKeycap();
-                    Save();
-                    RefreshHud();
-                }));
-            UI.Place(ad.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 60), new Vector2(400, 150));
         }
 
         void Fail(string msg)
@@ -1945,7 +2035,7 @@ namespace KeycapIdle
             else if (chance >= 1f && lv >= KeycapData.BreakFromLevel) breakText.text = "<color=#FFE066>이번엔 무조건 성공해요!</color>";
             else if (brk <= 0) breakText.text = $"실패해도 안 부서져요 (+{KeycapData.BreakFromLevel}부터 위험!)";
             else if (data.shield) breakText.text = $"<color=#C9A8FF>파괴 확률 {NumberFormat.Percent(brk)} → 보호 테이프가 막아줘요</color>";
-            else if (data.repairKit) breakText.text = $"<color=#FF8A8A>파괴 확률 {NumberFormat.Percent(brk)} → 수리 키트가 있어요</color>";
+            else if (data.repairKit) breakText.text = $"<color=#FF8A8A>파괴 확률 {NumberFormat.Percent(brk)} → 수리 키트로 +{Mathf.Max(0, lv - KeycapData.RepairDrop(lv))}까지만</color>";
             else breakText.text = $"<color=#FF7BA8>파괴 확률 {NumberFormat.Percent(brk)}</color>";
             sellText.text = $"판매가\n{NumberFormat.Fmt(SellValue(lv))} TP";
 

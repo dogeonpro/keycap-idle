@@ -164,7 +164,6 @@ namespace KeycapIdle
             autoLevel <= 0 ? 0 : Math.Round(0.5 * autoLevel * Math.Pow(1.12, autoLevel), 1);
 
         // ── 광고 보상 ──
-        public const int RevivePerDay = 3;          // 부서진 키캡 광고로 되살리기, 하루 횟수
 
         // ── TP 꾸러미 (상점, 광고 1번씩). 큰 꾸러미일수록 다시 받기까지 오래 기다려요 ──
         // 강화 1번 값의 15% → 30% → 60% → 100%, 황금 금고는 하루 1번 강화 3번 값(300%).
@@ -217,7 +216,8 @@ namespace KeycapIdle
         public const float HammerPerfect = 0.05f;   // 금색 칸에서 떼면 다음 강화 +5%p
         public const float HammerGood = 0.02f;      // 노란 칸이면 +2%p
         public static double HammerCost(int level) => Math.Ceiling(EnhanceCost(level) * 2);
-        public const int RepairDrop = 5;            // 수리 키트: 부서져도 5단계만 내려감
+        /// <summary>수리 키트: 부서지면 +0 대신 몇 단계만 내려가는지. +15~19는 1단계, +20~24는 2단계, +25부터는 3단계 (최대 3단계).</summary>
+        public static int RepairDrop(int level) => level >= 25 ? 3 : level >= 20 ? 2 : 1;
         public static double RepairCost(int level) => Math.Ceiling(EnhanceCost(level) * 2.5);
         public const int OverclockSeconds = 10 * 60; // 오버클럭 칩: 10분 동안 자동 타건기 2배
         public static double OverclockCost(int autoLevel) => Math.Max(100, Math.Ceiling(AutoIncome(autoLevel) * 300));
@@ -264,7 +264,7 @@ namespace KeycapIdle
         public int pendingFrom;      // 그때 강화하던 단계
         public int reviveDay;        // 되살리기를 쓴 날
         public int revivesUsed;      // 그날 쓴 횟수
-        public bool repairKit;       // 수리 키트: 부서지면 +0 대신 5단계만 내려감 (부서질 때 1번 씀)
+        public bool repairKit;       // 수리 키트: 부서지면 +0 대신 몇 단계만 내려감 (RepairDrop, 부서질 때 1번 씀)
         public long overclockUntil;  // 오버클럭 칩이 끝나는 시각 (UTC Ticks)
         public long[] packReady;     // TP 꾸러미 5개, 각각 다시 받을 수 있는 시각 (UTC Ticks)
 
