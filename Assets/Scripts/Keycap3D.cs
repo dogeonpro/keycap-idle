@@ -37,6 +37,9 @@ namespace KeycapIdle
         RenderTexture rt, legendRT;
         Text legendText;
         float pressT, spinT, glow, shake;
+        Vector3 camRest;
+        // 누르는 느낌: 쑥 내려가서 잠깐 멈췄다가 살짝 튀어 오르며 돌아와요
+        const float PressStretch = 2.2f, PressDepthBoost = 1.6f, PressMaxDepth = 0.26f;
         KeycapFX fx;
         KeycapBloom bloom;
         Texture2D[] surf; // 플라스틱/나무/금속 × (색, 요철, 거칠기)
@@ -116,6 +119,8 @@ namespace KeycapIdle
             BuildLegendMaker();
             opaqueMat.SetTexture("_LegendTex", legendRT);
             glassMat.SetTexture("_LegendTex", legendRT);
+            opaqueMat.SetFloat("_StencilRef", 1); // 주인공 키캡 표시 (오라 빛이 키캡을 덮지 않게)
+            glassMat.SetFloat("_StencilRef", 1);
 
             // 스튜디오 바닥 (화면을 가득 채우는 큰 판)
             var floorMat = MakeMat(lit, FloorColor, 0, 0.62f); // 살짝 광택 있는 검은 무대
@@ -174,6 +179,7 @@ namespace KeycapIdle
             camGo.transform.localPosition = new Vector3(0, 2.1f, -3.5f); // 효과가 보이도록 살짝 뒤로
             camGo.transform.LookAt(rig.position + new Vector3(0, 0.5f, 0.1f));
             cam = camGo.AddComponent<Camera>();
+            camRest = camGo.transform.localPosition;
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = Studio;
             cam.cullingMask = 1 << Layer;
@@ -328,7 +334,17 @@ namespace KeycapIdle
         public void Press()
         {
             var p = CapSkins.Press[kind];
-            pressT = p.Time; wobT = 0f; flashT = p.Flash > 0 ? 0.18f : 0f;
+            pressT = p.Time * PressStretch; wobT = 0f; flashT = p.Flash > 0 ? 0.18f : 0f;
+        }
+        /// <summary>누름 진행(0~1) → 눌린 정도. 0.15까지 쑥 내려가고, 0.3까지 꾹 머물고, 살짝 튀어 오르며 돌아와요.</summary>
+        static float PressCurve(float u)
+        {
+            if (u >= 1f) return 0f;
+            if (u < 0.15f) return Mathf.SmoothStep(0, 1, u / 0.15f);
+            if (u < 0.3f) return 1f;
+            float v = (u - 0.3f) / 0.7f - 1f; // -1 → 0
+            const float c1 = 1.2f, c3 = c1 + 1f;
+            return -(c3 * v * v * v + c1 * v * v); // 1 → 살짝 위로 (-0.07) → 0
         }
         public void Spin() { spinT = SpinTime; if (fx != null) fx.Pulse(); }
 
@@ -347,18 +363,24 @@ namespace KeycapIdle
             wobT += dt;
             flashT = Mathf.Max(0, flashT - dt);
 
-            float press = ps.Time > 0 ? pressT / ps.Time : 0;
+            float pressLen = ps.Time * PressStretch;
+            float press = PressCurve(pressLen > 0 && pressT > 0 ? 1f - pressT / pressLen : 1f);
+            float down = Mathf.Max(0, press);
+            float depth = Mathf.Min(ps.Depth * PressDepthBoost, PressMaxDepth);
             // 출렁임: 눌렀다 놓으면 몇 번 통통 튀다가 멈춰요 (말랑·고양이 발·공룡)
             float wob = ps.WobFreq > 0 ? Mathf.Exp(-wobT * ps.WobDecay) * Mathf.Sin(wobT * ps.WobFreq * 2 * Mathf.PI) : 0;
-            float sq = ps.Squash * (press + 0.6f * wob);
+            float sq = ps.Squash * (down + 0.6f * wob);
             float baseScale = CapKinds.Shapes[kind][10];
             cap.localScale = new Vector3(baseScale * (1 + sq * 0.35f), baseScale * (1 - sq), baseScale * (1 + sq * 0.35f));
 
-            var pos = new Vector3(0, CapRestY - ps.Depth * press, 0);
+            var pos = new Vector3(0, CapRestY - depth * press, 0);
             if (shake > 0) pos += new Vector3(Random.Range(-shake, shake), Random.Range(0, shake * 0.5f), Random.Range(-shake, shake));
             if (ps.Jitter > 0 && wobT < 0.2f) pos += new Vector3(Random.Range(-ps.Jitter, ps.Jitter), 0, Random.Range(-ps.Jitter, ps.Jitter) * 0.5f);
             cap.localPosition = pos;
-            stem.localPosition = new Vector3(0, 0.28f - ps.Depth * press, 0);
+            stem.localPosition = new Vector3(0, 0.28f - depth * down, 0);
+            // 화면도 살짝 '쿵': 카메라가 조금 내려가고 사진 액자가 살짝 작아졌다 돌아와요
+            cam.transform.localPosition = camRest + new Vector3(0, -0.03f * down, 0.02f * down);
+            Card.localScale = Vector3.one * (1f - 0.015f * down);
 
             float yaw = Mathf.Sin(Time.time * 0.8f) * 2.5f;
             if (spinT > 0)
@@ -371,7 +393,7 @@ namespace KeycapIdle
                 float sk = Mathf.Clamp01((k - 0.18f) / 0.64f);
                 yaw += 360f * (1f - (1f - sk) * (1f - sk));
             }
-            float tilt = ps.Tilt * press; // 타자기: 앞으로 '탁' / 스페이스바: 옆으로 덜컹
+            float tilt = ps.Tilt * down; // 타자기: 앞으로 '탁' / 스페이스바: 옆으로 덜컹
             cap.localRotation = ps.Tilt < 0 ? Quaternion.Euler(0, yaw, tilt) : Quaternion.Euler(tilt, yaw, 0);
 
             var m = capRenderer.sharedMaterial;

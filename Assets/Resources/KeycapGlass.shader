@@ -10,12 +10,14 @@ Shader "Keycap/Glass"
         _EmissionColor ("Emission", Color) = (0,0,0,0)
         _LegendTex ("Legend", 2D) = "black" {}
         _LegendColor ("Legend Color", Color) = (0,0,0,1)
+        [HideInInspector] _StencilRef ("Stencil Ref", Float) = 0
     }
     SubShader
     {
         Tags { "Queue"="Transparent" "RenderType"="Transparent" "IgnoreProjector"="True" }
         LOD 200
         Cull Back
+        Stencil { Ref [_StencilRef] Comp Always Pass Replace }
 
         CGPROGRAM
         #pragma surface surf Standard alpha:fade

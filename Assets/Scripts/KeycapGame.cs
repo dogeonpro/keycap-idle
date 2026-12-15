@@ -46,6 +46,9 @@ namespace KeycapIdle
         Keycap3D cap3d;         // 3D 키캡
         RectTransform capVisual; // 화면에 보이는 키캡 (흔들기/튕기기 대상)
         Image glow;
+        Image boostFire;        // 광고 2배 중 키캡 화면 테두리 불꽃
+        Material boostFireMat;
+        float boostFireAmt;
         Text pointsText, subText, nameText, hintText, successText, breakText, sellText;
         UIButton enhanceBtn, sellBtn, shieldBtn, lubeBtn;
         GameObject gaugeRoot;
@@ -101,6 +104,7 @@ namespace KeycapIdle
             float dt = Time.deltaTime;
             if (boostLeft > 0) boostLeft = Mathf.Max(0, boostLeft - dt);
             UpdateEventBubble(dt);
+            UpdateBoostFire(dt);
             data.points += AutoRate() * dt;
 
             HandleKeyboard();
@@ -924,6 +928,9 @@ namespace KeycapIdle
                 capVisual = keycap.Rect;
             }
 
+            BuildBoostFire(cap3d != null ? new Vector2(780, 580) : new Vector2(560, 500));
+            nameText.transform.SetSiblingIndex(keycapHolder.GetSiblingIndex() + 1); // 이름은 불꽃 위에 또렷하게
+
             // 누르는 영역 (투명)
             var hit = UI.Img(keycapHolder, Color.clear, false);
             UI.Stretch(hit.rectTransform);
@@ -938,6 +945,38 @@ namespace KeycapIdle
             UI.Place(eventBubble, new Vector2(0.5f, 0.5f), new Vector2(300, 500), new Vector2(210, 100));
             UI.AddOutline(eventBtn.Image, 4f);
             eventBubble.gameObject.SetActive(false);
+        }
+
+        // ───────────────────────── 2배 중 불꽃 테두리 ─────────────────────────
+        // 광고를 보고 TP 2배가 켜져 있으면 키캡 화면 테두리를 따라 불꽃이 타올라요.
+        const float FirePad = 70f;
+
+        void BuildBoostFire(Vector2 cardSize)
+        {
+            var shader = Resources.Load<Shader>("KeycapFire");
+            if (shader == null || !shader.isSupported) return;
+            boostFireMat = new Material(shader);
+            var size = cardSize + new Vector2(FirePad * 2, FirePad * 3.4f);
+            boostFireMat.SetVector("_Size", new Vector4(size.x, size.y, 0, 0));
+            boostFireMat.SetVector("_Card", new Vector4(cardSize.x * 0.5f, cardSize.y * 0.5f, 50f, FirePad * 0.7f));
+            boostFire = UI.Rect("BoostFire", keycapHolder).gameObject.AddComponent<Image>();
+            boostFire.material = boostFireMat;
+            boostFire.raycastTarget = false;
+            // 불길이 위로 솟으니 위쪽 여유를 더 줘요
+            UI.Place(boostFire.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0, FirePad * 0.7f), size);
+            boostFire.enabled = false;
+        }
+
+        void UpdateBoostFire(float dt)
+        {
+            if (boostFire == null) return;
+            float target = boostLeft > 0 ? 1f : 0f;
+            boostFireAmt = Mathf.MoveTowards(boostFireAmt, target, dt * (target > 0 ? 2.5f : 1.2f));
+            float s = boostFireAmt;
+            // 끝나기 5초 전부터 깜빡깜빡 (곧 끝나요!)
+            if (boostLeft > 0 && boostLeft < 5f) s *= 0.55f + 0.45f * Mathf.Abs(Mathf.Sin(Time.time * 6f));
+            boostFire.enabled = s > 0.001f;
+            if (boostFire.enabled) boostFireMat.SetFloat("_Strength", s);
         }
 
         // ───────────────────────── 2배 이벤트 풍선 ─────────────────────────

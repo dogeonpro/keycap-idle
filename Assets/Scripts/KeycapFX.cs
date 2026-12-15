@@ -68,6 +68,12 @@ namespace KeycapIdle
             floorGlowMat = NewMat(additive, glowTex);
             ringMat = NewMat(additive, ringTex);
             shockMat = NewMat(additive, shockTex);
+            // 후광·바닥 빛·링·충격파는 옆 키캡에 가려지지 않게 (주인공 키캡 위에만 안 그려요)
+            foreach (var m in new[] { haloMat, floorGlowMat, ringMat, shockMat })
+            {
+                m.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.Always);
+                m.SetFloat("_StencilComp", (float)UnityEngine.Rendering.CompareFunction.NotEqual);
+            }
             boltMat = NewMat(additive, boltTex);
             sparkMat = NewMat(additive, sparkTex);
             flameMat = NewMat(additive, glowTex);
@@ -79,15 +85,15 @@ namespace KeycapIdle
 
             // 바닥에 번지는 빛
             floorGlow = Quad("FloorGlow", floorGlowMat, 1f, true);
-            floorGlow.localPosition = new Vector3(0, 0.004f, 0.05f);
+            floorGlow.localPosition = new Vector3(0, 0.21f, 0.05f); // 키보드 판 위
 
             // 바닥 에너지 링
             ring = Quad("Ring", ringMat, 2.6f, true);
-            ring.localPosition = new Vector3(0, 0.006f, 0.05f);
+            ring.localPosition = new Vector3(0, 0.212f, 0.05f);
 
             // 강화 성공 충격파
             shock = Quad("Shock", shockMat, 1f, true);
-            shock.localPosition = new Vector3(0, 0.008f, 0.05f);
+            shock.localPosition = new Vector3(0, 0.214f, 0.05f);
             shock.gameObject.SetActive(false);
 
             // 키캡을 비추는 색 조명 (효과의 빛이 키캡과 바닥에 실제로 비치게)
@@ -377,7 +383,7 @@ namespace KeycapIdle
         {
             var go = new GameObject("Sparks") { layer = layer };
             go.transform.SetParent(transform, false);
-            go.transform.localPosition = new Vector3(0, 0.05f, 0.05f);
+            go.transform.localPosition = new Vector3(0, 0.25f, 0.05f);
             go.transform.localRotation = Quaternion.Euler(-90, 0, 0);
             var ps = go.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
@@ -421,7 +427,7 @@ namespace KeycapIdle
         {
             var go = new GameObject("Flames") { layer = layer };
             go.transform.SetParent(transform, false);
-            go.transform.localPosition = new Vector3(0, 0.02f, 0.05f);
+            go.transform.localPosition = new Vector3(0, 0.22f, 0.05f);
             go.transform.localRotation = Quaternion.Euler(-90, 0, 0);
             var ps = go.AddComponent<ParticleSystem>();
             ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);

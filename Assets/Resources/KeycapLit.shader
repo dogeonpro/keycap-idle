@@ -22,11 +22,14 @@ Shader "Keycap/Lit"
         _AlbedoAmount ("Detail Color Amount", Range(0,1)) = 0
         _NormalStrength ("Detail Normal Strength", Range(0,2)) = 0
         _RoughAmount ("Detail Roughness Amount", Range(0,2)) = 0
+        [HideInInspector] _StencilRef ("Stencil Ref", Float) = 0
     }
     SubShader
     {
         Tags { "RenderType"="Opaque" }
         LOD 200
+        // 주인공 키캡은 1, 나머지는 0을 적어 둬요 (오라 빛이 주인공만 피해서 그려지게)
+        Stencil { Ref [_StencilRef] Comp Always Pass Replace }
 
         CGPROGRAM
         #pragma surface surf Standard fullforwardshadows addshadow vertex:vert

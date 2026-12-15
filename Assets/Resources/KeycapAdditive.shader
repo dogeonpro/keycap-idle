@@ -5,12 +5,17 @@ Shader "Keycap/Additive"
     {
         _MainTex ("Texture", 2D) = "white" {}
         _Color ("Color", Color) = (1,1,1,1)
+        [HideInInspector] _ZTest ("ZTest", Float) = 4          // 4 = 보통 (가려지면 안 보임)
+        [HideInInspector] _StencilComp ("Stencil Comp", Float) = 8 // 8 = 항상
     }
     SubShader
     {
         Tags { "Queue"="Transparent" "RenderType"="Transparent" "IgnoreProjector"="True" }
         Blend One One
         ZWrite Off
+        ZTest [_ZTest]
+        // 후광·바닥 빛은 옆 키캡에 가려지지 않게 그리되, 주인공 키캡(스텐실 1) 위에는 안 그려요
+        Stencil { Ref 1 Comp [_StencilComp] }
         Cull Off
         Lighting Off
 
