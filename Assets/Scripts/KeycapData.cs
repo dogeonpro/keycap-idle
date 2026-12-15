@@ -128,19 +128,19 @@ namespace KeycapIdle
         public static double TapeCost(int level) => Math.Ceiling(EnhanceCost(level) * 4);
 
         /// <summary>실제 성공 확률: 게이지가 가득이면 100%, 아니면 기본 확률 + 윤활유.</summary>
-        public static float EffectiveChance(int level, float gauge, bool lube)
+        public static float EffectiveChance(int level, float gauge, bool lube, float hammer = 0f)
         {
             if (level >= MaxLevel) return 0;
             if (gauge >= 100f) return 1f;
-            return Mathf.Min(1f, SuccessChance(level) + (lube ? LubeBonus : 0f));
+            return Mathf.Min(1f, SuccessChance(level) + (lube ? LubeBonus : 0f) + hammer);
         }
 
         /// <summary>자동 강화는 여기까지만 (그 뒤는 직접 강화).</summary>
         public const int AutoEnhanceMax = 12;
 
         /// <summary>전체 기준 파괴 확률 (화면 표시용).</summary>
-        public static float BreakChanceTotal(int level, float gauge = 0, bool lube = false) =>
-            (1 - EffectiveChance(level, gauge, lube)) * BreakChanceOnFail(level);
+        public static float BreakChanceTotal(int level, float gauge = 0, bool lube = false, float hammer = 0f) =>
+            (1 - EffectiveChance(level, gauge, lube, hammer)) * BreakChanceOnFail(level);
 
         // 강화 비용·판매가: +20까지는 빠르게 오르고, +20부터는 조금 천천히 올라요 (너무 커지지 않게)
         public static double EnhanceCost(int level) => level <= 20
@@ -212,7 +212,10 @@ namespace KeycapIdle
         /// <summary>광고(또는 광고 패스)로 하루에 받을 수 있는 횟수: 윤활유, 보호 테이프, 장인의 망치, 수리 키트, 오버클럭 칩. TP로 사는 건 제한 없어요.</summary>
         public static readonly int[] ToolAdLimit = { 10, 3, 2, 2, 3 };
         public static readonly string[] ToolNames = { "윤활유", "보호 테이프", "장인의 망치", "수리 키트", "오버클럭 칩" };
-        public const float HammerGauge = 25f;       // 장인의 망치: 장인 게이지 +25% (2026-12-15: 50% → 25%)
+        // 장인의 망치 = 미니게임 "불 온도 맞추기" 교환권 (2026-12-16부터, 예전엔 장인 게이지 +50% → +25%)
+        public const int HammerFromLevel = 15;      // +15부터 쓸 수 있어요
+        public const float HammerPerfect = 0.05f;   // 금색 칸에서 떼면 다음 강화 +5%p
+        public const float HammerGood = 0.02f;      // 노란 칸이면 +2%p
         public static double HammerCost(int level) => Math.Ceiling(EnhanceCost(level) * 2);
         public const int RepairDrop = 5;            // 수리 키트: 부서져도 5단계만 내려감
         public static double RepairCost(int level) => Math.Ceiling(EnhanceCost(level) * 2.5);
@@ -286,6 +289,8 @@ namespace KeycapIdle
         public int failStreak;       // 지금 연속 실패 수
         public int maxFailStreak;    // 가장 많이 연속 실패한 수 (글리치 키캡)
         public bool adPass;          // 광고 패스 (앱 안 결제, 한 번 사면 계속)
+        public int hammerTickets;    // 가지고 있는 장인의 망치 (쓰면 불 온도 맞추기)
+        public float hammerBonus;    // 망치로 얻은 다음 강화 1번 보너스 (0, 0.02, 0.05)
         public int passOfferDay;     // 광고 패스를 권하는 창을 마지막으로 보여 준 날 (하루 한 번만)
         public int tutorialStep;     // 처음 안내 단계 (99 = 끝)
         public int switchType;

@@ -338,7 +338,7 @@ namespace KeycapIdle
 
             int from = data.level;
             bool guaranteed = data.gauge >= 100f;
-            var result = Roll(from, data.gauge, data.lube, CapKinds.BreakMult(data));
+            var result = Roll(from, data.gauge, data.lube, data.hammerBonus, CapKinds.BreakMult(data));
             if (testForce != 0) { result = (EnhanceResult)(testForce - 1); testForce = 0; } // 테스트용
             bool shieldUsed = false, repaired = false;
             if (result == EnhanceResult.Break && data.shield)
@@ -369,6 +369,7 @@ namespace KeycapIdle
                 }
             }
             data.lube = false; // 윤활유는 결과와 상관없이 1번 쓰면 끝
+            data.hammerBonus = 0; // 망치 보너스도 1번
             if (data.shield && from >= KeycapData.BreakFromLevel)
                 data.shield = false; // 위험 구간에서 강화하면 결과와 상관없이 보호 테이프 1회 소모
 
@@ -581,9 +582,9 @@ namespace KeycapIdle
             Save();
         }
 
-        static EnhanceResult Roll(int level, float gauge, bool lube, float breakMult)
+        static EnhanceResult Roll(int level, float gauge, bool lube, float hammer, float breakMult)
         {
-            if (UnityEngine.Random.value < KeycapData.EffectiveChance(level, gauge, lube)) return EnhanceResult.Success;
+            if (UnityEngine.Random.value < KeycapData.EffectiveChance(level, gauge, lube, hammer)) return EnhanceResult.Success;
             if (UnityEngine.Random.value < KeycapData.BreakChanceOnFail(level) * breakMult) return EnhanceResult.Break;
             return EnhanceResult.Keep;
         }
@@ -820,11 +821,24 @@ namespace KeycapIdle
                 () => GetTape("보호 테이프 획득!\n다음 강화 1번은 부서지지 않아요"),
                 lowLevel ? from + "부터" : null, $"보호 테이프는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요", tool: 1);
 
-            // 3. 장인의 망치: 장인 게이지 +25% (바로 사용)
-            r = StoreRow(win, 2, "hammer", "장인의 망치", already100 ? "지금은 성공 확률이\n이미 <color=#FFB347>100%</color>예요"
-                : $"장인 게이지 <color=#FFB347>+{KeycapData.HammerGauge:0}%</color>\n(지금 {Mathf.FloorToInt(data.gauge)}%)");
-            StoreButtons(r, max, KeycapData.HammerCost(lv), KeycapTier.Hex("#C8822E"), UseHammer, UseHammer,
-                already100 ? "이미 100%" : null, "지금은 성공 확률이 이미 100%라\n망치가 필요 없어요!", tool: 2);
+            // 3. 장인의 망치: 미니게임 "불 온도 맞추기" (+15부터). 잘하면 다음 강화 1번 최대 +5%
+            bool hammerLow = lv < KeycapData.HammerFromLevel;
+            bool hammerReady = data.hammerBonus > 0;
+            r = StoreRow(win, 2, "hammer", "장인의 망치",
+                hammerReady ? $"<color=#FFB347>+{NumberFormat.Percent(data.hammerBonus)}</color> 준비됨!\n다음 강화에 써요"
+                : hammerLow ? $"<color=#FFB347>+{KeycapData.HammerFromLevel}</color>부터 쓸 수 있어요\n불 온도 맞추기 게임"
+                : already100 ? "지금은 성공 확률이\n이미 <color=#FFB347>100%</color>예요"
+                : data.hammerTickets > 0 ? $"불 온도를 맞추면\n다음 강화 최대 <color=#FFB347>+5%</color>  <size=22>({data.hammerTickets}개 있음)</size>"
+                : "불 온도를 맞추면\n다음 강화 최대 <color=#FFB347>+5%</color>");
+            if (!hammerReady && !hammerLow && !already100 && !max && data.hammerTickets > 0)
+            {
+                var use = UI.Btn(r, $"망치 쓰기\n<size=26>{data.hammerTickets}개 있음</size>", KeycapTier.Hex("#C8822E"), 30, OpenForge);
+                UI.Place(use.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(335, 125));
+            }
+            else StoreButtons(r, max || hammerReady, KeycapData.HammerCost(lv), KeycapTier.Hex("#C8822E"), GetHammer, GetHammer,
+                hammerLow ? $"+{KeycapData.HammerFromLevel}부터" : already100 ? "이미 100%" : null,
+                hammerLow ? $"장인의 망치는 +{KeycapData.HammerFromLevel}부터 쓸 수 있어요!" : "지금은 성공 확률이 이미 100%라\n망치가 필요 없어요!",
+                hammerReady ? "준비됨" : null, tool: 2);
 
             // 4. 수리 키트 (+15부터): 부서지면 +0 대신 5단계만 내려감
             r = StoreRow(win, 3, "repair", "수리 키트", data.repairKit ? "<color=#FF8A8A>챙겨 둠!</color>\n부서지면 고쳐 줘요"
@@ -926,15 +940,144 @@ namespace KeycapIdle
             return KeycapData.ToolAdLimit[tool] - data.adToolUses[tool];
         }
 
-        void UseHammer()
+        /// <summary>망치를 얻으면 바로 불 온도 맞추기를 해요.</summary>
+        void GetHammer()
         {
-            data.gauge = Mathf.Min(100f, data.gauge + KeycapData.HammerGauge);
-            Play(discoverClip);
-            Toast(data.gauge >= 100f ? "장인 게이지 가득!\n다음 강화는 무조건 성공해요" : $"장인 게이지 +{KeycapData.HammerGauge:0}%!");
+            data.hammerTickets++;
+            Save();
+            OpenForge();
+        }
+
+        // ───────────────────────── 장인의 망치: 불 온도 맞추기 ─────────────────────────
+        // 화면을 꾹 누르면 불이 뜨거워져요. 금색 칸에서 손을 떼면 +5%, 노란 칸이면 +2%.
+        // 너무 오래 누르면 "앗, 뜨거워!" 하고 +0%. 단계가 높을수록 빨리 뜨거워지고 금색 칸이 좁아요.
+        bool forging;
+
+        void OpenForge()
+        {
+            if (data.hammerTickets <= 0 || enhancing) return;
+            var win = OpenPanel("장인의 망치", 1340, false);
+            StartCoroutine(ForgeCo(win));
+        }
+
+        IEnumerator ForgeCo(RectTransform win)
+        {
+            int lv = data.level;
+            float hard = Mathf.InverseLerp(KeycapData.HammerFromLevel, KeycapData.MaxLevel - 1, lv); // 0~1
+            float goldW = Mathf.Lerp(13f, 8f, hard), goodW = 7f;
+            float goldLo = UnityEngine.Random.Range(55f, 86f - goldW);
+            float goldHi = goldLo + goldW;
+            float rate = Mathf.Lerp(34f, 44f, hard);
+
+            var desc = UI.Label(win, "화면을 <color=#FFB347>꾹</color> 누르면 불이 뜨거워져요.\n<color=#FFE066>금색 칸</color>에서 손을 떼세요!", 40, Color.white);
+            UI.Place(desc.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -140), new Vector2(880, 120));
+
+            // 온도계
+            const float barH = 600f, barW = 150f;
+            var bar = UI.Img(win, KeycapTier.Hex("#1B1E3C"), true, 1.2f).rectTransform;
+            UI.Place(bar, new Vector2(0.5f, 1), new Vector2(-200, -290), new Vector2(barW, barH));
+            var good = UI.Img(bar, new Color(1f, 0.93f, 0.45f, 0.35f), false).rectTransform;
+            UI.Anchors(good, 0, (goldLo - goodW) / 100f, 1, (goldHi + goodW) / 100f);
+            good.offsetMin = good.offsetMax = Vector2.zero;
+            var gold = UI.Img(bar, new Color(1f, 0.78f, 0.2f, 0.85f), false).rectTransform;
+            UI.Anchors(gold, 0, goldLo / 100f, 1, goldHi / 100f);
+            gold.offsetMin = gold.offsetMax = Vector2.zero;
+            var fill = UI.Img(bar, Color.white, true, 1.2f);
+            fill.rectTransform.anchorMin = new Vector2(0.18f, 0);
+            fill.rectTransform.anchorMax = new Vector2(0.82f, 0);
+            fill.rectTransform.offsetMin = fill.rectTransform.offsetMax = Vector2.zero;
+            fill.raycastTarget = false;
+            var mark = UI.Img(bar, Color.white, false).rectTransform; // 지금 온도 줄
+            mark.anchorMin = new Vector2(-0.12f, 0); mark.anchorMax = new Vector2(1.12f, 0);
+            mark.sizeDelta = new Vector2(0, 8);
+            var goldTxt = UI.Label(win, "여기!", 34, Palette.Yellow);
+            UI.AddOutline(goldTxt, 3);
+            UI.Place(goldTxt.rectTransform, new Vector2(0.5f, 1), new Vector2(-55, -290 - barH * (1f - (goldLo + goldHi) / 200f) + 25), new Vector2(120, 50));
+            var bulb = UI.Img(win, KeycapTier.Hex("#FFD25A"), true, 6f);
+            UI.Place(bulb.rectTransform, new Vector2(0.5f, 1), new Vector2(-200, -290 - barH + 20), new Vector2(200, 200));
+            bulb.raycastTarget = false;
+
+            // 꾹 누르는 큰 버튼 (창 어디를 눌러도 됨)
+            var holdImg = UI.Img(win, Color.clear, false);
+            UI.Stretch(holdImg.rectTransform);
+            var hold = holdImg.gameObject.AddComponent<HoldArea>();
+            var btn = UI.Img(win, KeycapTier.Hex("#C8822E"), true, 3f);
+            btn.raycastTarget = false;
+            UI.Place(btn.rectTransform, new Vector2(0.5f, 1), new Vector2(190, -470), new Vector2(380, 380));
+            UI.AddOutline(btn, 5f);
+            var ic = IconImage(btn.transform, "hammer");
+            UI.Place(ic.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -30), new Vector2(200, 200));
+            var btnTxt = UI.Label(btn.transform, "꾹 누르기", 44, Color.white);
+            UI.Place(btnTxt.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(360, 70));
+            UI.AddOutline(btnTxt, 3);
+            var tempTxt = UI.Label(win, "0°", 64, Color.white);
+            UI.AddOutline(tempTxt, 4);
+            UI.Place(tempTxt.rectTransform, new Vector2(0.5f, 1), new Vector2(190, -880), new Vector2(380, 90));
+            var result = UI.Label(win, "", 54, Color.white);
+            UI.AddOutline(result, 4);
+            UI.Place(result.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 50), new Vector2(900, 150));
+            var later = UI.Btn(win, "나중에 할래요", Palette.Disabled, 36, ClosePanel);
+            UI.Place(later.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(400, 110));
+
+            var panel = openPanel;
+            float temp = 0f, tickT = 0f;
+            bool started = false;
+            while (openPanel == panel && panel != null)
+            {
+                float dt = Time.unscaledDeltaTime;
+                bool held = hold.Held;
+#if ENABLE_LEGACY_INPUT_MANAGER
+                held |= Input.GetKey(KeyCode.Space);
+#endif
+                if (testForgeRelease >= 0) { held = temp < (testForgeRelease == 0 ? (goldLo + goldHi) / 2f : testForgeRelease); if (!started) held = true; }
+                if (held && !started)
+                {
+                    started = true; forging = true;
+                    data.hammerTickets--; // 누르는 순간 망치를 써요
+                    Save();
+                    later.Image.gameObject.SetActive(false);
+                }
+                if (started)
+                {
+                    if (held) temp += dt * rate * (0.55f + 1.1f * temp / 100f); // 뜨거울수록 더 빨리 올라가요
+                    if (held && temp >= 100f) { temp = 100f; break; }
+                    if (!held) break;
+                    tickT -= dt;
+                    if (tickT <= 0) { tickT = 0.07f; sfx.pitch = 0.7f + temp / 100f * 1.3f; sfx.PlayOneShot(tickClip, 0.6f); sfx.pitch = 1f; }
+                }
+                float k = temp / 100f;
+                fill.rectTransform.anchorMax = new Vector2(0.82f, Mathf.Max(0.02f, k));
+                var c = k < 0.5f ? Color.Lerp(KeycapTier.Hex("#FFD25A"), KeycapTier.Hex("#FF9A3C"), k * 2f) : Color.Lerp(KeycapTier.Hex("#FF9A3C"), KeycapTier.Hex("#FF3B30"), (k - 0.5f) * 2f);
+                fill.color = c; bulb.color = c;
+                float pulse = 1f + (started ? 0.06f * Mathf.Sin(Time.unscaledTime * (8f + 20f * k)) * k : 0f);
+                bulb.rectTransform.localScale = new Vector3(pulse, pulse, 1);
+                mark.anchorMin = new Vector2(-0.12f, k); mark.anchorMax = new Vector2(1.12f, k);
+                float shake = k > 0.85f ? (k - 0.85f) * 60f : 0f;
+                bar.anchoredPosition = new Vector2(-200 + UnityEngine.Random.Range(-shake, shake), -290);
+                btn.rectTransform.localScale = Vector3.one * (held ? 0.93f : 1f);
+                tempTxt.text = Mathf.RoundToInt(temp * 12) + "°";
+                tempTxt.color = c;
+                yield return null;
+            }
+            if (!started || openPanel != panel) { forging = false; yield break; } // "나중에 할래요"
+
+            float bonus = temp >= 100f ? 0f : temp >= goldLo && temp <= goldHi ? KeycapData.HammerPerfect
+                : temp >= goldLo - goodW && temp <= goldHi + goodW ? KeycapData.HammerGood : 0f;
+            data.hammerBonus = bonus;
             Save();
             RefreshHud();
-            ShowStoreTab(0);
+            bar.anchoredPosition = new Vector2(-200, -290);
+            btn.rectTransform.localScale = Vector3.one;
+            if (bonus >= KeycapData.HammerPerfect) { result.text = "<color=#FFE066>완벽해요!</color>\n<size=40>다음 강화 성공 확률 +5%</size>"; Play(discoverClip); Haptics.Success(); }
+            else if (bonus > 0) { result.text = "<color=#7FE0A0>좋아요!</color>\n<size=40>다음 강화 성공 확률 +2%</size>"; Play(successClip); Haptics.Success(); }
+            else if (temp >= 100f) { result.text = "<color=#FF7B7B>앗, 너무 뜨거워요!</color>\n<size=40>이번엔 효과가 없어요</size>"; Play(errorClip); Haptics.Fail(); }
+            else { result.text = "<color=#B8BEE8>조금 미지근해요...</color>\n<size=40>이번엔 효과가 없어요</size>"; Play(errorClip); Haptics.Fail(); }
+            yield return new WaitForSecondsRealtime(1.8f);
+            forging = false;
+            if (openPanel == panel) ShowStoreTab(0);
         }
+
+        static float testForgeRelease = -1f; // 테스트용: 이 온도에서 손을 뗌 (0 = 금색 칸 가운데)
 
         void GetRepair(string msg)
         {
@@ -1761,7 +1904,7 @@ namespace KeycapIdle
             hintText.text = $"키캡을 눌러 TP 모으기!  (한 번에 +{NumberFormat.Fmt(TapGain)})";
 
             bool max = lv >= KeycapData.MaxLevel;
-            float chance = KeycapData.EffectiveChance(lv, data.gauge, data.lube);
+            float chance = KeycapData.EffectiveChance(lv, data.gauge, data.lube, data.hammerBonus);
             float baseChance = KeycapData.SuccessChance(lv);
             if (max) successText.text = "최고 단계 달성!";
             else if (data.gauge >= 100f) successText.text = "<color=#FFE066>성공 확률 100% (장인!)</color>";
@@ -1769,7 +1912,7 @@ namespace KeycapIdle
                 successText.text = $"성공 확률 {NumberFormat.Percent(chance)} <size=30><color=#B8BEE8>(기본 {NumberFormat.Percent(baseChance)})</color></size>";
             else successText.text = $"성공 확률 {NumberFormat.Percent(chance)}";
 
-            float brk = KeycapData.BreakChanceTotal(lv, data.gauge, data.lube) * CapKinds.BreakMult(data);
+            float brk = KeycapData.BreakChanceTotal(lv, data.gauge, data.lube, data.hammerBonus) * CapKinds.BreakMult(data);
             if (max) breakText.text = "더 이상 강화할 수 없어요";
             else if (chance >= 1f && lv >= KeycapData.BreakFromLevel) breakText.text = "<color=#FFE066>이번엔 무조건 성공해요!</color>";
             else if (brk <= 0) breakText.text = $"실패해도 안 부서져요 (+{KeycapData.BreakFromLevel}부터 위험!)";
@@ -1973,6 +2116,7 @@ namespace KeycapIdle
         {
             if (openPanel == null || AdService.IsShowing) return;
             if (challenge != null) return; // 챌린지 도중에는 Esc로 못 나감
+            if (forging) return; // 망치 게임 도중에도
             var a = panelDismiss;
             ClosePanel();
             a?.Invoke();
@@ -2368,7 +2512,7 @@ namespace KeycapIdle
                 if (data.lube) tp += KeycapData.LubeCost(data.level);
                 else { data.lube = true; got = "윤활유"; }
             }
-            if (day == 3) { data.gauge = Mathf.Min(100f, data.gauge + KeycapData.HammerGauge); got = $"장인 게이지 +{KeycapData.HammerGauge:0}%"; }
+            if (day == 3) { data.hammerTickets++; got = "장인의 망치 1개 (상점에서 써요)"; }
             if (day == 6)
             {
                 if (data.shield) tp += KeycapData.TapeCost(data.level);

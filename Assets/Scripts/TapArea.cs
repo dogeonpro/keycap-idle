@@ -11,4 +11,13 @@ namespace KeycapIdle
 
         public void OnPointerDown(PointerEventData e) => OnTap?.Invoke();
     }
+
+    /// <summary>꾹 누르고 있는지 (누르는 동안 Held = true).</summary>
+    public class HoldArea : MonoBehaviour, IPointerDownHandler, IPointerUpHandler
+    {
+        public bool Held;
+        public void OnPointerDown(PointerEventData e) => Held = true;
+        public void OnPointerUp(PointerEventData e) => Held = false;
+        void OnDisable() => Held = false;
+    }
 }
