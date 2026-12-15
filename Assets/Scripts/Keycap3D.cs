@@ -295,7 +295,16 @@ namespace KeycapIdle
             glow = skin.Glow;
 
             RenderLegend(CapKinds.Legends[kind] ?? skin.Name);
+            if (fx != null) fx.SetFlair(level, skin.Top); // 높은 단계일수록 화려하게
         }
+
+        /// <summary>결과를 기다리는 두근두근 (0~1): 키캡이 하얗게 달아오르고 뒤가 밝아져요.</summary>
+        public void SetCharge(float k)
+        {
+            charge = k;
+            if (fx != null) fx.Charge = k;
+        }
+        float charge;
 
         CapSkin skin;
         float wobT = 99f, flashT;
@@ -416,7 +425,7 @@ namespace KeycapIdle
             if (skin.Anim != 0) m.SetColor("_Color", col);
             float pulse = 0.75f + 0.25f * Mathf.Sin(t * 3f);
             float flash = ps.Flash * (flashT / 0.18f); // 게이밍·유리 등: 누르면 빛이 번쩍
-            m.SetColor("_EmissionColor", col * (glow * pulse + flash * (0.25f + glow)));
+            m.SetColor("_EmissionColor", col * (glow * pulse + flash * (0.25f + glow)) + Color.white * (charge * 0.55f));
         }
 
         // ───────────────────────── 윗면 글자 ─────────────────────────

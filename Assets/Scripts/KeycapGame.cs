@@ -39,6 +39,7 @@ namespace KeycapIdle
         float pointsPop;         // 누를 때 TP 숫자가 살짝 커졌다 돌아옴
 
         AudioSource sfx, music;
+        AudioClip heartbeatClip;
         AudioClip[][] switchClips; // [축 종류][여러 키 녹음]
         AudioClip successClip, discoverClip, coinClip, errorClip, tickClip, crashClip;
 
@@ -86,8 +87,10 @@ namespace KeycapIdle
             errorClip = SoundSynth.Error();
             tickClip = SoundSynth.Tick();
             crashClip = SoundSynth.Crash();
+            heartbeatClip = SoundSynth.Heartbeat();
 
             Load();
+            ResolvePending();
             InitPurchases();
             sfx.mute = data.soundOff;
             StartMusic();
@@ -101,6 +104,7 @@ namespace KeycapIdle
         {
             CheckOffline();
             if (isNewGame && data.tutorialStep >= TutorialDone) Toast("키캡을 눌러서 TP를 모으고,\n강화해서 최고의 키캡을 만들어 보세요!", 4f);
+            if (pendingMsg != null) Toast(pendingMsg, 4f);
         }
 
         void Update()
@@ -110,6 +114,7 @@ namespace KeycapIdle
             ApplySafeArea();
             UpdateEventBubble(dt);
             UpdatePassBadge(dt);
+            UpdateNameFlair();
             UpdateBoostFire(dt);
             data.points += AutoRate() * dt;
 
@@ -150,6 +155,11 @@ namespace KeycapIdle
         void HandleKeyboard()
         {
 #if ENABLE_LEGACY_INPUT_MANAGER
+            if (suspense) // 결과 기다리는 중: 아무 키나 누르면 결과 보기
+            {
+                if (Input.anyKeyDown && !Input.GetMouseButtonDown(0) && !Input.GetMouseButtonDown(1) && !Input.GetMouseButtonDown(2)) suspenseTap = true;
+                return;
+            }
             if (Input.GetKeyDown(KeyCode.Escape)) { if (openPanel != null) DismissPanel(); else AskQuit(); return; } // 안드로이드 뒤로 가기
             if (!Input.anyKeyDown || openPanel != null) return;
             if (Input.GetMouseButtonDown(0) || Input.GetMouseButtonDown(1) || Input.GetMouseButtonDown(2)) return;
@@ -329,11 +339,22 @@ namespace KeycapIdle
             int from = data.level;
             bool guaranteed = data.gauge >= 100f;
             var result = Roll(from, data.gauge, data.lube, CapKinds.BreakMult(data));
+            if (testForce != 0) { result = (EnhanceResult)(testForce - 1); testForce = 0; } // 테스트용
             bool shieldUsed = false, repaired = false;
             if (result == EnhanceResult.Break && data.shield)
             {
                 result = EnhanceResult.Keep;
                 shieldUsed = true;
+            }
+
+            // +20부터: 성공이나 파괴가 나오면 바로 안 보여 주고, 화면을 한 번 더 눌러야 결과가 나와요
+            if (from >= SuspenseFrom && !guaranteed && (result == EnhanceResult.Success || result == EnhanceResult.Break))
+            {
+                data.pendingResult = result == EnhanceResult.Success ? 1 : 2; // 기다리다 게임을 꺼도 결과는 그대로
+                data.pendingFrom = from;
+                Save();
+                yield return SuspenseCo();
+                data.pendingResult = 0;
             }
             if (result != EnhanceResult.Success)
             {
@@ -410,6 +431,154 @@ namespace KeycapIdle
             enhancing = false;
             RefreshHud();
             if (result == EnhanceResult.Break && !repaired) OfferRevive(from);
+        }
+
+        /// <summary>+20부터 이름이 반짝반짝, +30은 무지개색.</summary>
+        void UpdateNameFlair()
+        {
+            if (nameText == null) return;
+            int lv = data.level;
+            float t = Time.unscaledTime;
+            if (lv >= KeycapData.MaxLevel) nameText.color = Color.HSVToRGB(Mathf.Repeat(t * 0.15f, 1f), 0.45f, 1f);
+            else if (lv >= 20) nameText.color = Color.Lerp(Palette.Yellow, Color.white, 0.5f * Mathf.Max(0, Mathf.Sin(t * 2.4f)));
+            else nameText.color = Palette.Yellow;
+        }
+
+        // ───────────────────────── +20부터 두근두근 결과 보기 ─────────────────────────
+        public const int SuspenseFrom = 20;
+        bool suspense, suspenseTap;
+        static int testForce; // 테스트용: 다음 강화 결과를 정해요 (결과 값 + 1, 0 = 안 정함)
+        string pendingMsg;
+
+        IEnumerator SuspenseCo()
+        {
+            suspense = true;
+            suspenseTap = false;
+            var root = UI.Rect("Suspense", panelLayer);
+            UI.Stretch(root);
+            root.SetAsLastSibling();
+            var hit = UI.Img(root, Color.clear, false); // 화면 어디를 눌러도 결과 보기
+            UI.Stretch(hit.rectTransform);
+            // 키캡만 밝게 남기고 둘레를 어둡게 (가운데가 뚫린 그림)
+            var dim = UI.Img(root, new Color(0, 0, 0, 0f), false);
+            dim.sprite = VignetteSprite();
+            dim.raycastTarget = false;
+            dim.rectTransform.sizeDelta = new Vector2(3000, 3000);
+            dim.rectTransform.position = keycapHolder.position;
+            var btn = hit.gameObject.AddComponent<Button>();
+            btn.transition = Selectable.Transition.None;
+            btn.onClick.AddListener(() => suspenseTap = true);
+
+            var title = UI.Label(root, "두근두근...", 110, Palette.Yellow);
+            UI.AddOutline(title, 6);
+            title.horizontalOverflow = HorizontalWrapMode.Overflow;
+            title.rectTransform.sizeDelta = new Vector2(1000, 160);
+            title.rectTransform.position = keycapHolder.position;
+            title.rectTransform.localPosition += new Vector3(0, 360, 0); // 키캡 위 (이름 자리)
+            var sub = UI.Label(root, "화면을 눌러서 결과 보기!", 50, Color.white);
+            UI.AddOutline(sub, 4);
+            sub.horizontalOverflow = HorizontalWrapMode.Overflow;
+            sub.rectTransform.sizeDelta = new Vector2(1000, 80);
+            sub.rectTransform.position = keycapHolder.position;
+            sub.rectTransform.localPosition += new Vector3(0, -330, 0);
+
+            nameText.enabled = hintText.enabled = false; // 두근두근 글자와 겹치지 않게
+            float t = 0, beat = 0, period = 1f;
+            while (true)
+            {
+                float dt = Time.unscaledDeltaTime;
+                t += dt;
+                if (t <= 0.6f) suspenseTap = false; // 0.6초 전에 누른 건 무시 (강화 버튼 연타 방지)
+                else if (suspenseTap) break;
+                beat -= dt;
+                if (beat <= 0)
+                {
+                    beat = period = Mathf.Lerp(0.8f, 0.55f, Mathf.Clamp01(t / 4f)); // 점점 빨리 두근두근
+                    sfx.PlayOneShot(heartbeatClip, 0.9f);
+                    Haptics.Tap();
+                }
+                float thump = Mathf.Exp(-(period - beat) * 9f); // 쿵 직후 1 → 0
+                float charge = Mathf.Lerp(0.25f, 0.8f, Mathf.Clamp01(t / 3f)) * (0.75f + 0.25f * thump);
+                if (cap3d != null) { cap3d.SetCharge(charge); cap3d.SetShake(0.004f + 0.02f * thump); }
+                dim.color = new Color(0, 0, 0, Mathf.Min(0.8f, t * 2f));
+                float s = 1f + 0.12f * thump;
+                title.rectTransform.localScale = new Vector3(s, s, 1);
+                sub.color = new Color(1, 1, 1, t < 0.6f ? 0f : 0.55f + 0.45f * Mathf.Abs(Mathf.Sin(t * 3f)));
+                yield return null;
+            }
+            if (cap3d != null) { cap3d.SetCharge(0); cap3d.SetShake(0); }
+            nameText.enabled = hintText.enabled = true;
+            Destroy(root.gameObject);
+            StartCoroutine(WhiteFlashCo());
+            suspense = false;
+        }
+
+        static Sprite vignette;
+        /// <summary>가운데는 투명, 바깥으로 갈수록 진해지는 동그란 그림 (두근두근 때 키캡에 집중).</summary>
+        static Sprite VignetteSprite()
+        {
+            if (vignette != null) return vignette;
+            const int n = 128;
+            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[n * n];
+            for (int y = 0; y < n; y++)
+            for (int x = 0; x < n; x++)
+            {
+                float u = (x + 0.5f) / n * 2 - 1, v = (y + 0.5f) / n * 2 - 1;
+                // 그림 = 3000 x 3000. 키캡 카드(780 x 580)만 뚫리고 바깥은 진하게
+                float px0 = u * 1500f / 440f, py0 = v * 1500f / 340f;
+                float d = Mathf.Sqrt(px0 * px0 + py0 * py0);
+                float a = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1f, 1.55f, d));
+                px[y * n + x] = new Color32(255, 255, 255, (byte)(a * 255));
+            }
+            tex.SetPixels32(px);
+            tex.Apply();
+            return vignette = Sprite.Create(tex, new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f));
+        }
+
+        /// <summary>결과가 나오는 순간 화면이 하얗게 번쩍.</summary>
+        IEnumerator WhiteFlashCo()
+        {
+            var img = UI.Img(panelLayer, Color.white, false);
+            img.raycastTarget = false;
+            UI.Stretch(img.rectTransform);
+            for (float x = 0; x < 0.45f; x += Time.unscaledDeltaTime)
+            {
+                img.color = new Color(1, 1, 1, 0.85f * (1f - x / 0.45f));
+                yield return null;
+            }
+            Destroy(img.gameObject);
+        }
+
+        /// <summary>결과를 보기 전에 게임이 꺼졌으면, 켤 때 그 결과를 적용해요 (껐다 켜서 피할 수 없게).</summary>
+        void ResolvePending()
+        {
+            if (data.pendingResult == 0) return;
+            int from = data.pendingFrom;
+            bool ok = data.pendingResult == 1;
+            data.pendingResult = 0;
+            if (data.level != from) { Save(); return; }
+            data.lube = false;
+            data.gauge = 0;
+            if (ok)
+            {
+                data.level = from + 1;
+                data.failStreak = 0;
+                data.capBest[data.capKind] = Math.Max(data.capBest[data.capKind], data.level);
+                pendingMsg = $"지난번 강화 결과는... 성공!\n+{from} → +{data.level}";
+            }
+            else
+            {
+                data.failCount++;
+                data.failStreak++;
+                data.maxFailStreak = Math.Max(data.maxFailStreak, data.failStreak);
+                data.breakCount++;
+                data.shield = false;
+                if (data.repairKit) { data.repairKit = false; data.level = Mathf.Max(0, from - KeycapData.RepairDrop); }
+                else data.level = 0;
+                pendingMsg = $"지난번 강화 결과는... 파괴\n+{from} → +{data.level}";
+            }
+            Save();
         }
 
         static EnhanceResult Roll(int level, float gauge, bool lube, float breakMult)

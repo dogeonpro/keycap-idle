@@ -254,6 +254,8 @@ namespace KeycapIdle
         public bool shield;          // 보호 테이프: 다음 강화 1회 파괴 방지
         public bool lube;            // 윤활유: 다음 강화 성공 확률 +10%p
         public float gauge;          // 장인 게이지 0~100 (실패할수록 참, 성공/파괴하면 0)
+        public int pendingResult;    // +20부터 결과를 보기 전에 게임이 꺼지면: 1 = 성공, 2 = 파괴 (다음에 켤 때 적용)
+        public int pendingFrom;      // 그때 강화하던 단계
         public int reviveDay;        // 되살리기를 쓴 날
         public int revivesUsed;      // 그날 쓴 횟수
         public bool repairKit;       // 수리 키트: 부서지면 +0 대신 5단계만 내려감 (부서질 때 1번 씀)

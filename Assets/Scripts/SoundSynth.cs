@@ -86,6 +86,16 @@ namespace KeycapIdle
             return Clip("tick", d, 0.4f);
         }
 
+        /// <summary>두근두근 심장 소리: 낮은 '쿵-쿵'.</summary>
+        public static AudioClip Heartbeat()
+        {
+            var d = new float[(int)(SR * 0.5f)];
+            Tone(d, 0f, 75f, 0.06f, 1f, 45f, 0.25f);
+            Tone(d, 0f, 150f, 0.02f, 0.25f, 90f, 0.08f);
+            Tone(d, 0.2f, 65f, 0.07f, 0.75f, 40f, 0.28f);
+            return Clip("heartbeat", d, 0.9f);
+        }
+
         /// <summary>키캡이 부서지는 '와장창'.</summary>
         public static AudioClip Crash()
         {

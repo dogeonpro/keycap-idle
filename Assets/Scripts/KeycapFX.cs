@@ -28,6 +28,18 @@ namespace KeycapIdle
         readonly List<Transform> wisps = new List<Transform>();
         readonly List<TrailRenderer> wispTrails = new List<TrailRenderer>();
 
+        // 강화 단계 꾸밈 (오라와 따로): 높은 단계일수록 반짝이·빛 알갱이·뒤쪽 빛줄기
+        Material raysMat, rays2Mat, starMat, moteMat, flairGlowMat;
+        Transform rays, rays2, flairGlow;
+        ParticleSystem twinkles, motes;
+        int flairLevel = -1;
+        float flairRays, flairRays2, flairFloor;
+        Color flairColor = Color.white;
+        bool flairRainbow;
+
+        /// <summary>결과를 기다리는 두근두근 (0~1): 키캡 뒤가 하얗게 차올라요.</summary>
+        public float Charge;
+
         int styleKey = int.MinValue; // 지금 보이는 오라 (바뀔 때만 다시 설정)
         bool active, haloOn, rainbow;
         float haloGain = 1f;     // 후광이 주인공인 오라(은은한 후광·눈꽃)는 더 밝게
@@ -109,6 +121,183 @@ namespace KeycapIdle
 
             sparks = MakeSparks();
             flames = MakeFlames();
+            BuildFlair(additive, glowTex);
+        }
+
+        // ───────────────────────── 강화 단계 꾸밈 ─────────────────────────
+
+        void BuildFlair(Shader additive, Texture2D glowTex)
+        {
+            var raysTex = MakeRays(256, 12);
+            raysMat = NewMat(additive, raysTex);
+            rays2Mat = NewMat(additive, MakeRays(256, 7));
+            starMat = NewMat(additive, MakeStar(64));
+            moteMat = NewMat(additive, MakeRadial(32, 4f));
+            flairGlowMat = NewMat(additive, glowTex);
+            foreach (var m in new[] { raysMat, rays2Mat, flairGlowMat })
+            {
+                m.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.Always);
+                m.SetFloat("_StencilComp", (float)UnityEngine.Rendering.CompareFunction.NotEqual);
+            }
+            // 키캡 뒤에서 천천히 도는 빛줄기 (+20부터, +25부터 두 겹)
+            rays = Quad("FlairRays", raysMat, 1f, false);
+            rays.localPosition = new Vector3(0, 0.6f, 0.5f);
+            rays2 = Quad("FlairRays2", rays2Mat, 1f, false);
+            rays2.localPosition = new Vector3(0, 0.6f, 0.52f);
+            // 바닥에 번지는 단계 색 빛 (+15부터)
+            flairGlow = Quad("FlairGlow", flairGlowMat, 1f, true);
+            flairGlow.localPosition = new Vector3(0, 0.208f, 0.05f);
+            rays.gameObject.SetActive(false);
+            rays2.gameObject.SetActive(false);
+            flairGlow.gameObject.SetActive(false);
+            twinkles = MakeTwinkles();
+            motes = MakeMotes();
+        }
+
+        /// <summary>
+        /// 강화 단계에 맞춰 꾸밈을 바꿔요. +8 반짝이 → +15 빛 알갱이·바닥 빛 → +20 빛줄기 → +25 두 겹 빛줄기 → +30 무지개.
+        /// color = 지금 키캡의 색 (밝게 바꿔서 써요).
+        /// </summary>
+        public void SetFlair(int level, Color color)
+        {
+            Color.RGBToHSV(color, out float h, out float s, out float v);
+            flairColor = Color.HSVToRGB(h, Mathf.Min(s, 0.65f), 1f);
+            flairRainbow = level >= KeycapData.MaxLevel;
+            if (level == flairLevel) { ApplyFlairColor(); return; }
+            flairLevel = level;
+
+            float twinkle = level < 8 ? 0f : level < 15 ? 4f + (level - 8) : level < 20 ? 12f + (level - 15) * 1.5f : level < 25 ? 20f + (level - 20) * 1.5f : level < 30 ? 30f + (level - 25) * 2f : 48f;
+            float mote = level < 15 ? 0f : level < 20 ? 8f + (level - 15) * 2f : level < 25 ? 18f + (level - 20) * 2f : level < 30 ? 30f : 44f;
+            flairFloor = level < 15 ? 0f : level < 20 ? 0.45f : level < 25 ? 0.65f : 0.85f;
+            flairRays = level < 20 ? 0f : level < 25 ? 0.75f + (level - 20) * 0.06f : level < 30 ? 1.05f + (level - 25) * 0.04f : 1.4f;
+            flairRays2 = level < 25 ? 0f : level < 30 ? 0.55f + (level - 25) * 0.05f : 0.9f;
+
+            var te = twinkles.emission; te.rateOverTime = twinkle;
+            var me = motes.emission; me.rateOverTime = mote;
+            var tm = twinkles.main;
+            tm.startSize = new ParticleSystem.MinMaxCurve(0.14f, Mathf.Lerp(0.24f, 0.42f, Mathf.InverseLerp(8, 30, level)));
+            flairGlow.gameObject.SetActive(flairFloor > 0);
+            rays.gameObject.SetActive(flairRays > 0);
+            rays2.gameObject.SetActive(flairRays2 > 0);
+            ApplyFlairColor();
+        }
+
+        void ApplyFlairColor()
+        {
+            var tm = twinkles.main;
+            tm.startColor = new ParticleSystem.MinMaxGradient(Color.white, Color.Lerp(flairColor, Color.white, 0.3f));
+            var mm = motes.main;
+            mm.startColor = new ParticleSystem.MinMaxGradient(flairColor, Color.Lerp(flairColor, Color.white, 0.5f));
+        }
+
+        void UpdateFlair(float t)
+        {
+            if (flairRainbow)
+            {
+                flairColor = Color.HSVToRGB(Mathf.Repeat(t * 0.12f, 1f), 0.55f, 1f);
+                ApplyFlairColor();
+            }
+            float breathe = 0.85f + 0.15f * Mathf.Sin(t * 1.7f);
+            float charge = Charge;
+            if (rays.gameObject.activeSelf || charge > 0.01f)
+            {
+                rays.gameObject.SetActive(true);
+                rays.rotation = cam.rotation * Quaternion.Euler(0, 0, t * 9f);
+                float size = 4.8f + 0.3f * Mathf.Sin(t * 1.3f) + charge * 1.2f;
+                rays.localScale = new Vector3(size, size, 1);
+                var c = Color.Lerp(flairColor, Color.white, charge);
+                raysMat.SetColor("_Color", Glow(c, flairRays * breathe + charge * 0.6f));
+                if (flairRays <= 0 && charge <= 0.01f) rays.gameObject.SetActive(false);
+            }
+            if (rays2.gameObject.activeSelf)
+            {
+                rays2.rotation = cam.rotation * Quaternion.Euler(0, 0, -t * 14f);
+                float size = 4.2f + 0.35f * Mathf.Sin(t * 0.9f + 1f);
+                rays2.localScale = new Vector3(size, size, 1);
+                rays2Mat.SetColor("_Color", Glow(Color.Lerp(flairColor, Color.white, 0.3f), flairRays2 * breathe));
+            }
+            if (flairGlow.gameObject.activeSelf)
+            {
+                float s = 3.2f + 0.25f * Mathf.Sin(t * 2f);
+                flairGlow.localScale = new Vector3(s, 1, s);
+                flairGlowMat.SetColor("_Color", Glow(flairColor, flairFloor * breathe));
+            }
+        }
+
+        ParticleSystem MakeTwinkles()
+        {
+            var go = new GameObject("Twinkles") { layer = layer };
+            go.transform.SetParent(transform, false);
+            go.transform.localPosition = new Vector3(0, 0.62f, 0.05f);
+            var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var m = ps.main;
+            m.loop = true;
+            m.startLifetime = new ParticleSystem.MinMaxCurve(0.5f, 0.9f);
+            m.startSpeed = 0f;
+            m.startSize = new ParticleSystem.MinMaxCurve(0.1f, 0.2f);
+            m.startRotation = new ParticleSystem.MinMaxCurve(-0.4f, 0.4f);
+            m.simulationSpace = ParticleSystemSimulationSpace.Local;
+            m.maxParticles = 120;
+            m.scalingMode = ParticleSystemScalingMode.Hierarchy;
+            var em = ps.emission; em.rateOverTime = 0;
+            var sh = ps.shape; // 키캡을 둘러싼 껍질에서 반짝
+            sh.shapeType = ParticleSystemShapeType.Sphere;
+            sh.radius = 0.85f;
+            sh.radiusThickness = 0.35f;
+            sh.scale = new Vector3(1.15f, 0.7f, 0.9f);
+            var sz = ps.sizeOverLifetime; // 톡 커졌다 사라짐
+            sz.enabled = true;
+            sz.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0, 0), new Keyframe(0.25f, 1f), new Keyframe(1, 0)));
+            var rot = ps.rotationOverLifetime;
+            rot.enabled = true;
+            rot.z = new ParticleSystem.MinMaxCurve(-1.5f, 1.5f);
+            var r = go.GetComponent<ParticleSystemRenderer>();
+            r.sharedMaterial = starMat;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            ps.Play();
+            return ps;
+        }
+
+        ParticleSystem MakeMotes()
+        {
+            var go = new GameObject("Motes") { layer = layer };
+            go.transform.SetParent(transform, false);
+            go.transform.localPosition = new Vector3(0, 0.22f, 0.05f);
+            go.transform.localRotation = Quaternion.Euler(-90, 0, 0);
+            var ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var m = ps.main;
+            m.loop = true;
+            m.startLifetime = new ParticleSystem.MinMaxCurve(1.6f, 2.6f);
+            m.startSpeed = new ParticleSystem.MinMaxCurve(0.25f, 0.55f);
+            m.startSize = new ParticleSystem.MinMaxCurve(0.05f, 0.1f);
+            m.simulationSpace = ParticleSystemSimulationSpace.Local;
+            m.maxParticles = 160;
+            m.scalingMode = ParticleSystemScalingMode.Hierarchy;
+            var em = ps.emission; em.rateOverTime = 0;
+            var sh = ps.shape; // 키캡 둘레 바닥에서 천천히 떠올라요
+            sh.shapeType = ParticleSystemShapeType.Cone;
+            sh.angle = 2f;
+            sh.radius = 1.05f;
+            sh.radiusThickness = 0.35f;
+            var col = ps.colorOverLifetime;
+            col.enabled = true;
+            var g = new Gradient();
+            g.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) },
+                new[] { new GradientAlphaKey(0, 0), new GradientAlphaKey(0.9f, 0.2f), new GradientAlphaKey(0.6f, 0.7f), new GradientAlphaKey(0, 1) });
+            col.color = g;
+            var noise = ps.noise;
+            noise.enabled = true;
+            noise.strength = 0.12f;
+            noise.frequency = 0.8f;
+            var r = go.GetComponent<ParticleSystemRenderer>();
+            r.sharedMaterial = moteMat;
+            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            r.receiveShadows = false;
+            ps.Play();
+            return ps;
         }
 
         // ───────────────────────── 오라 모양 설정 ─────────────────────────
@@ -228,17 +417,18 @@ namespace KeycapIdle
             }
 
             flash = Mathf.Max(0, flash - dt * 2.2f);
+            UpdateFlair(t);
             float pulse = 0.82f + 0.18f * Mathf.Sin(t * 2.6f) + 0.05f * Mathf.Sin(t * 11.3f);
 
             // 후광 (항상 카메라를 바라봄)
-            float haloAmount = (haloOn ? Mathf.Lerp(0.28f, 0.45f, strength) * haloGain * pulse : 0f) + flash * 0.6f;
+            float haloAmount = (haloOn ? Mathf.Lerp(0.28f, 0.45f, strength) * haloGain * pulse : 0f) + flash * 0.6f + Charge * 0.7f;
             halo.gameObject.SetActive(haloAmount > 0.001f);
             if (haloAmount > 0.001f)
             {
                 halo.rotation = cam.rotation;
                 float size = Mathf.Lerp(2.3f, 3.6f, strength) * (0.95f + 0.05f * pulse) + flash * 1.2f;
                 halo.localScale = new Vector3(size, size, 1);
-                haloMat.SetColor("_Color", Glow(active ? fxColor : Color.white, haloAmount));
+                haloMat.SetColor("_Color", Glow(Color.Lerp(active ? fxColor : Color.white, Color.white, Charge), haloAmount));
             }
             if (floorGlow.gameObject.activeSelf)
             {
@@ -296,8 +486,9 @@ namespace KeycapIdle
             // 효과의 빛이 키캡을 비춤 (번개가 칠 때 깜빡)
             float li = !active ? 0f : Mathf.Lerp(0.5f, 1.3f, strength) * pulse;
             li += Mathf.Min(boltCount, 4) * 0.08f * (flicker > 0 ? Random.Range(0.6f, 1.4f) : 0f);
-            fxLight.intensity = (li + flash * 1.5f) * 0.6f;
-            fxLight.color = active ? fxColor : Color.white;
+            li += flairRays * 0.9f; // 빛줄기가 있으면 키캡 둘레도 은은하게
+            fxLight.intensity = (li + flash * 1.5f + Charge * 1.2f) * 0.6f;
+            fxLight.color = Color.Lerp(active ? fxColor : flairRays > 0 ? flairColor : Color.white, Color.white, Charge);
         }
 
         /// <summary>번개 한 줄기: 키캡 윗모서리에서 바깥(공중 또는 바닥)으로 지그재그.</summary>
@@ -542,6 +733,45 @@ namespace KeycapIdle
                 }
                 if (d > 0.99f) a = 0;
                 px[y * s + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(a) * 255));
+            }
+            tex.SetPixels32(px);
+            tex.Apply();
+            return tex;
+        }
+
+        /// <summary>빛줄기: 가운데에서 뻗어 나가는 n개의 부드러운 줄.</summary>
+        static Texture2D MakeRays(int s, int n)
+        {
+            var tex = new Texture2D(s, s, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[s * s];
+            for (int y = 0; y < s; y++)
+            for (int x = 0; x < s; x++)
+            {
+                float u = (x + 0.5f) / s * 2 - 1, v = (y + 0.5f) / s * 2 - 1;
+                float d = Mathf.Sqrt(u * u + v * v);
+                float ang = Mathf.Atan2(v, u);
+                float beam = Mathf.Pow(0.5f + 0.5f * Mathf.Cos(ang * n), 5f) * (0.75f + 0.25f * Mathf.Cos(ang * 3f + 1f));
+                float a = beam * Mathf.Pow(Mathf.Clamp01(1f - d), 1.4f) * Mathf.Clamp01(d * 4f) + Mathf.Exp(-d * d * 18f) * 0.35f;
+                px[y * s + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(a) * 255));
+            }
+            tex.SetPixels32(px);
+            tex.Apply();
+            return tex;
+        }
+
+        /// <summary>반짝이 별: 십자 모양 빛 + 가운데 동그란 빛.</summary>
+        static Texture2D MakeStar(int s)
+        {
+            var tex = new Texture2D(s, s, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp };
+            var px = new Color32[s * s];
+            for (int y = 0; y < s; y++)
+            for (int x = 0; x < s; x++)
+            {
+                float u = (x + 0.5f) / s * 2 - 1, v = (y + 0.5f) / s * 2 - 1;
+                float au = Mathf.Abs(u), av = Mathf.Abs(v);
+                float cross = Mathf.Exp(-au * 22f) * Mathf.Clamp01(1f - av) + Mathf.Exp(-av * 22f) * Mathf.Clamp01(1f - au);
+                float core = Mathf.Exp(-(u * u + v * v) * 30f);
+                px[y * s + x] = new Color32(255, 255, 255, (byte)(Mathf.Clamp01(cross * 0.9f + core) * 255));
             }
             tex.SetPixels32(px);
             tex.Apply();
