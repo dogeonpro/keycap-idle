@@ -18,9 +18,13 @@ namespace KeycapIdle
     {
         public static bool IsShowing { get; private set; }
 
+        /// <summary>광고 패스를 샀으면 true: 광고 없이 보상을 바로 줘요.</summary>
+        public static bool Pass;
+
         public static void ShowRewarded(MonoBehaviour host, Transform overlayParent, Action onRewarded)
         {
             if (IsShowing) return;
+            if (Pass) { onRewarded?.Invoke(); return; } // 광고 패스: 바로 보상
             host.StartCoroutine(FakeAd(overlayParent, onRewarded));
         }
 

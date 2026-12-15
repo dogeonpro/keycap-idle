@@ -274,6 +274,7 @@ namespace KeycapIdle
         public bool[] capMasterShown;// 마스터했다고 알려 준 키캡
         public int failStreak;       // 지금 연속 실패 수
         public int maxFailStreak;    // 가장 많이 연속 실패한 수 (글리치 키캡)
+        public bool adPass;          // 광고 패스 (앱 안 결제, 한 번 사면 계속)
         public int tutorialStep;     // 처음 안내 단계 (99 = 끝)
         public int switchType;
         public bool[] ownedSwitch;

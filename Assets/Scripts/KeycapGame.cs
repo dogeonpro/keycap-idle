@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -87,6 +88,7 @@ namespace KeycapIdle
             crashClip = SoundSynth.Crash();
 
             Load();
+            InitPurchases();
             AudioListener.volume = data.soundOff ? 0f : 1f;
             BuildUI();
             RefreshKeycap();
@@ -451,6 +453,7 @@ namespace KeycapIdle
         //         [TP 꾸러미] 5단계, 광고 1번씩. 큰 꾸러미일수록 다시 받기까지 오래 걸려요.
 
         int storeTab;
+        GameObject passPanel; // 광고 패스 화면이 열려 있으면 그 창
         readonly System.Collections.Generic.Dictionary<string, Sprite> icons = new System.Collections.Generic.Dictionary<string, Sprite>();
 
         /// <summary>Resources/Icons/{name}.png 그림을 불러와요 (한 번 불러오면 기억해 둠).</summary>
@@ -488,16 +491,107 @@ namespace KeycapIdle
             storeTab = tab;
             var win = OpenPanel("상점", 1430);
 
-            string[] tabNames = { "강화 도구", "TP 꾸러미" };
-            for (int i = 0; i < 2; i++)
+            string[] tabNames = { "강화 도구", "TP 꾸러미", "광고 패스" };
+            for (int i = 0; i < 3; i++)
             {
                 int t = i;
-                var tb = UI.Btn(win, tabNames[i], i == tab ? Palette.Orange : Palette.Row, 38, () => { if (storeTab != t) ShowStoreTab(t); });
-                UI.Place(tb.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(-215 + i * 430, -140), new Vector2(420, 90));
+                var tb = UI.Btn(win, tabNames[i], i == tab ? Palette.Orange : Palette.Row, 34, () => { if (storeTab != t) ShowStoreTab(t); });
+                UI.Place(tb.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(-290 + i * 290, -140), new Vector2(280, 90));
             }
 
             if (tab == 0) BuildToolsTab(win);
-            else BuildPacksTab(win);
+            else if (tab == 1) BuildPacksTab(win);
+            else BuildAdPassTab(win);
+        }
+
+        // ───────────────────────── 광고 패스 (앱 안 결제) ─────────────────────────
+        // 한 번 사면 계속: 광고 대신 보상을 바로 받아요. [사기]를 누르면 구글 플레이 결제 창이 떠요.
+
+        /// <summary>광고 패스가 있으면 버튼 글자의 "광고 보고"를 "패스로 바로"로 바꿔요.</summary>
+        static string AdText(string s) => !AdService.Pass ? s
+            : s.Replace("광고 보고", "패스로 바로").Replace("광고를 보면", "광고 패스로").Replace("또는 광고", "또는 패스");
+
+        void InitPurchases()
+        {
+            AdService.Pass = data.adPass;
+            IAPService.OnOwned += OnProductOwned;
+            IAPService.OnFailed += OnPurchaseFailed;
+            IAPService.OnChanged += OnPurchaseChanged;
+            IAPService.Init();
+        }
+
+        void OnDestroy()
+        {
+            IAPService.OnOwned -= OnProductOwned;
+            IAPService.OnFailed -= OnPurchaseFailed;
+            IAPService.OnChanged -= OnPurchaseChanged;
+        }
+
+        void OnProductOwned(string id)
+        {
+            if (id != IAPService.AdPassId || data.adPass) return;
+            data.adPass = true;
+            AdService.Pass = true;
+            Save();
+            Play(discoverClip);
+            Toast("광고 패스를 받았어요! 고마워요!\n이제 광고 없이 보상을 바로 받아요", 4f);
+            OnPurchaseChanged();
+            RefreshHud();
+        }
+
+        void OnPurchaseFailed(string msg)
+        {
+            if (msg != null) Toast(msg, 3.5f);
+        }
+
+        void OnPurchaseChanged()
+        {
+            if (openPanel != null && openPanel == passPanel) ShowStoreTab(2);
+        }
+
+        void BuildAdPassTab(RectTransform win)
+        {
+            passPanel = openPanel;
+            bool owned = data.adPass;
+
+            var card = UI.Img(win, Palette.Row).rectTransform;
+            UI.Place(card, new Vector2(0.5f, 1), new Vector2(0, -250), new Vector2(860, 640));
+
+            var ic = IconImage(card, "adpass");
+            UI.Place(ic.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -20), new Vector2(210, 210));
+
+            var title = UI.Label(card, "광고 패스", 64, Palette.Yellow);
+            UI.Place(title.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -230), new Vector2(800, 80));
+            UI.AddOutline(title, 3);
+
+            var body = UI.Label(card,
+                "광고 없이 보상을 <color=#FFE066>바로</color> 받아요\n" +
+                "<size=30><color=#B8BEE8>2배 타임 · 꾸러미 · 되살리기 · 출석 · 도구</color></size>\n\n" +
+                "<color=#5FE0A0>한 번만 사면 계속!</color>\n<size=30><color=#B8BEE8>매달 나가는 돈이 없어요 · 앱을 다시 깔아도 돌아와요</color></size>",
+                40, Color.white, TextAnchor.UpperCenter, FontStyle.Normal);
+            UI.Place(body.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -320), new Vector2(820, 300));
+
+            if (owned)
+            {
+                var done = UI.Img(win, Palette.Green).rectTransform;
+                UI.Place(done, new Vector2(0.5f, 1), new Vector2(0, -925), new Vector2(640, 160));
+                var t = UI.Label(done, "사용 중이에요!\n<size=32>사 줘서 고마워요</size>", 46, Color.white);
+                UI.Stretch(t.rectTransform);
+                return;
+            }
+
+            string price = IAPService.AdPassPrice ?? "가격 확인 중...";
+            bool can = IAPService.Ready && !IAPService.Busy;
+            var buy = UI.Btn(win, IAPService.Busy ? "결제 중..." : $"사기\n<size=34>{price}</size>", can ? Palette.Green : Palette.Disabled, 50,
+                () => { if (!IAPService.Busy) IAPService.BuyAdPass(this, panelLayer); }); // 구글 플레이 결제 창으로
+            UI.Place(buy.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -915), new Vector2(600, 150));
+
+            var note = UI.Label(win, "구글 플레이로 결제해요", 30, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
+            UI.Place(note.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -1075), new Vector2(800, 44));
+
+            var restore = UI.Btn(win, "예전에 샀어요 (다시 받기)", Palette.Row, 30, () =>
+                IAPService.Restore(ok => Toast(ok ? (data.adPass ? "광고 패스가 이미 있어요!" : "산 기록을 찾고 있어요.\n있으면 곧 들어와요!") : "다시 받기를 하지 못했어요.\n잠시 뒤 다시 해 보세요")));
+            UI.Place(restore.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -1140), new Vector2(520, 90));
         }
 
         RectTransform StoreRow(RectTransform win, int index, string icon, string title, string desc)
@@ -573,7 +667,7 @@ namespace KeycapIdle
                 var r = StoreRow(win, i, "pack" + (i + 1), KeycapData.PackNames[i],
                     p == KeycapData.DailyPack ? $"<color=#FFE066>{NumberFormat.Fmt(reward)} TP</color>\n<color=#FF9A5A>하루 1번!</color> 가장 큰 선물" : $"<color=#FFE066>{NumberFormat.Fmt(reward)} TP</color>\n(다시 받기: {again})");
                 bool waiting = IsActive(data.packReady[p]);
-                var b = UI.Btn(r, waiting ? (p == KeycapData.DailyPack ? "내일 또\n<size=28>받을 수 있어요</size>" : $"{Remain(data.packReady[p])} 뒤") : "광고 보고\n<size=28>받기</size>",
+                var b = UI.Btn(r, waiting ? (p == KeycapData.DailyPack ? "내일 또\n<size=28>받을 수 있어요</size>" : $"{Remain(data.packReady[p])} 뒤") : AdText("광고 보고\n<size=28>받기</size>"),
                     waiting ? Palette.Disabled : Palette.Orange, 32, () =>
                     {
                         if (IsActive(data.packReady[p])) { Toast($"{Remain(data.packReady[p])} 뒤에 또 받을 수 있어요"); return; }
@@ -618,7 +712,7 @@ namespace KeycapIdle
                 onBuy();
             });
             UI.Place(buy.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-195, 0), new Vector2(160, 125));
-            var ad = UI.Btn(row, "광고 보고\n<size=26>무료</size>", Palette.Orange, 28, () =>
+            var ad = UI.Btn(row, AdText("광고 보고\n<size=26>무료</size>"), Palette.Orange, 28, () =>
                 AdService.ShowRewarded(this, panelLayer, onAd));
             UI.Place(ad.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(160, 125));
         }
@@ -734,11 +828,11 @@ namespace KeycapIdle
             int left = RevivesLeft;
             if (left <= 0 || lostLevel <= 0) return;
             var win = OpenPanel("키캡이 부서졌어요...", 760, false);
-            var msg = UI.Label(win, $"광고를 보면 <color=#FFE066>+{lostLevel} {KeycapData.Tier(lostLevel).Name} 키캡</color>을\n되살릴 수 있어요!\n<size=32><color=#B8BEE8>(오늘 {left}번 남음)</color></size>", 42, Color.white);
+            var msg = UI.Label(win, AdText($"광고를 보면 <color=#FFE066>+{lostLevel} {KeycapData.Tier(lostLevel).Name} 키캡</color>을\n되살릴 수 있어요!\n<size=32><color=#B8BEE8>(오늘 {left}번 남음)</color></size>"), 42, Color.white);
             UI.Place(msg.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -210), new Vector2(860, 220));
             var no = UI.Btn(win, "새로 시작", Palette.Disabled, 42, ClosePanel);
             UI.Place(no.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 60), new Vector2(400, 150));
-            var ad = UI.Btn(win, "광고 보고\n되살리기!", Palette.Orange, 44, () =>
+            var ad = UI.Btn(win, AdText("광고 보고\n되살리기!"), Palette.Orange, 44, () =>
                 AdService.ShowRewarded(this, panelLayer, () =>
                 {
                     ClosePanel();
@@ -869,10 +963,11 @@ namespace KeycapIdle
             var yes = UI.Btn(win, "초기화", Palette.Pink, 44, () =>
             {
                 ClosePanel();
-                bool soundOff = data.soundOff;
+                bool soundOff = data.soundOff, pass = data.adPass;
                 PlayerPrefs.DeleteKey(SaveKey);
                 data = SaveData.NewGame();
                 data.soundOff = soundOff;
+                data.adPass = pass; // 산 상품은 초기화해도 그대로
                 boostLeft = 0;
                 Save();
                 RefreshKeycap();
@@ -1013,7 +1108,7 @@ namespace KeycapIdle
             }
             else
             {
-                eventBtn.Label.text = $"광고 보고\n<size=26>{EventSeconds:0}초 TP 2배!</size>";
+                eventBtn.Label.text = AdText($"광고 보고\n<size=26>{EventSeconds:0}초 TP 2배!</size>");
                 eventBtn.Image.color = Palette.Orange;
                 float s = 1f + 0.06f * Mathf.Sin(Time.unscaledTime * 6f);
                 eventBubble.localScale = new Vector3(s, s, 1);
@@ -1254,13 +1349,13 @@ namespace KeycapIdle
             lubeBtn.Image.gameObject.SetActive(canLube || data.lube);
             double lubeCost = KeycapData.LubeCost(lv);
             lubeBtn.Label.text = data.lube ? "윤활유 바름\n<size=26>다음 강화 +10%</size>"
-                : $"윤활유 (+10%)\n<size=28>{NumberFormat.Fmt(lubeCost)} TP 또는 광고</size>";
+                : AdText($"윤활유 (+10%)\n<size=28>{NumberFormat.Fmt(lubeCost)} TP 또는 광고</size>");
             lubeBtn.Image.color = data.lube ? Palette.Disabled : Palette.Blue;
 
             bool danger = lv >= KeycapData.BreakFromLevel && !max;
             shieldBtn.Image.gameObject.SetActive(danger || data.shield);
             shieldBtn.Label.text = data.shield ? "보호 테이프 붙임\n<size=26>다음 강화 파괴 방지</size>"
-                : $"보호 테이프\n<size=28>{NumberFormat.Fmt(KeycapData.TapeCost(lv))} TP 또는 광고</size>";
+                : AdText($"보호 테이프\n<size=28>{NumberFormat.Fmt(KeycapData.TapeCost(lv))} TP 또는 광고</size>");
             shieldBtn.Image.color = data.shield ? Palette.Disabled : Palette.Purple;
 
             bool showAuto = AutoEnhanceUnlocked && lv < KeycapData.BreakFromLevel && !data.shield;
@@ -1775,7 +1870,7 @@ namespace KeycapIdle
             var btn = ready
                 ? UI.Btn(win, "선물 받기!", Palette.Green, 52, ClaimAttendance)
                 : !adUsed
-                    ? UI.Btn(win, "광고 보고 한 번 더 받기!", Palette.Orange, 44, ClaimAttendanceAgain)
+                    ? UI.Btn(win, AdText("광고 보고 한 번 더 받기!"), Palette.Orange, 44, ClaimAttendanceAgain)
                     : UI.Btn(win, "내일 또 만나요!", Palette.Disabled, 44, () => Toast("오늘 선물은 다 받았어요! 내일 또 와요"));
             UI.Place(btn.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 175), new Vector2(560, 130));
         }
@@ -2177,7 +2272,7 @@ namespace KeycapIdle
             UIButton go;
             if (left > 0) go = UI.Btn(win, "시작!", Palette.Green, 56, StartChallenge);
             else if (!data.challengeAdUsed)
-                go = UI.Btn(win, "광고 보고 1번 더!", Palette.Orange, 48, () =>
+                go = UI.Btn(win, AdText("광고 보고 1번 더!"), Palette.Orange, 48, () =>
                     AdService.ShowRewarded(this, panelLayer, () => { data.challengeAdUsed = true; StartChallenge(); }));
             else go = UI.Btn(win, "내일 다시 도전할 수 있어요", Palette.Disabled, 40, () => Fail("오늘 도전을 다 했어요! 내일 또 만나요"));
             UI.Place(go.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 180), new Vector2(700, 150));
@@ -2235,7 +2330,7 @@ namespace KeycapIdle
             var again = left > 0
                 ? UI.Btn(win, $"다시 하기\n<size=32>오늘 {left}번 남음</size>", Palette.Green, 44, StartChallenge)
                 : !data.challengeAdUsed
-                    ? UI.Btn(win, "광고 보고\n1번 더!", Palette.Orange, 44, () =>
+                    ? UI.Btn(win, AdText("광고 보고\n1번 더!"), Palette.Orange, 44, () =>
                         AdService.ShowRewarded(this, panelLayer, () => { data.challengeAdUsed = true; StartChallenge(); }))
                     : UI.Btn(win, "내일 또 만나요", Palette.Disabled, 44, ClosePanel);
             UI.Place(again.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 60), new Vector2(400, 150));
@@ -2280,8 +2375,8 @@ namespace KeycapIdle
             var msg = UI.Label(win, text, 44, Color.white);
             UI.Place(msg.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -170), new Vector2(860, 200));
 
-            string bonus = hasEarned ? "광고를 보면 <color=#FFE066>모은 TP 3배</color> + <color=#FFE066>60초 동안 TP 2배</color>!"
-                : "광고를 보면 <color=#FFE066>60초 동안 TP 2배</color>!";
+            string bonus = hasEarned ? AdText("광고를 보면 <color=#FFE066>모은 TP 3배</color> + <color=#FFE066>60초 동안 TP 2배</color>!")
+                : AdText("광고를 보면 <color=#FFE066>60초 동안 TP 2배</color>!");
             var hint = UI.Label(win, bonus, 32, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
             UI.Place(hint.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -330), new Vector2(860, 60));
             UI.BestFit(hint, 20);
@@ -2289,7 +2384,7 @@ namespace KeycapIdle
             var take = UI.Btn(win, hasEarned ? "그냥 받기" : "그냥 시작", Palette.Blue, 44, () => { ClosePanel(); Claim(earned); });
             UI.Place(take.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 60), new Vector2(400, 150));
 
-            var ad = UI.Btn(win, hasEarned ? "광고 보고\n3배 + 2배 타임!" : "광고 보고\n60초 2배!", Palette.Orange, 40, () =>
+            var ad = UI.Btn(win, hasEarned ? AdText("광고 보고\n3배 + 2배 타임!") : AdText("광고 보고\n60초 2배!"), Palette.Orange, 40, () =>
                 AdService.ShowRewarded(this, panelLayer, () =>
                 {
                     ClosePanel();
