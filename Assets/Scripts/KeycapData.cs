@@ -113,8 +113,8 @@ namespace KeycapIdle
         public static float BreakChanceOnFail(int level) =>
             level < BreakFromLevel || level >= MaxLevel ? 0f : BreakOnFailRate[level - BreakFromLevel] / 100f;
 
-        // ── 장인 게이지: 실패할수록 차오르고, 가득 차면(100) 다음 강화는 무조건 성공 ──
-        public const float GaugeMaxBonus = 0.25f; // 게이지가 꽉 차기 직전 최대 +25%p
+        // ── 장인 게이지 (천장): 실패할수록 차오르고, 가득 차면(100) 다음 강화 1번은 무조건 성공 ──
+        // 게이지가 차는 동안에는 성공 확률을 올려 주지 않아요. 가득 찼을 때만 성공을 보장해요.
 
         /// <summary>실패 1번에 차는 게이지(%). 어려운 단계일수록 조금씩 차지만 최소 15% (7번 실패하면 무조건 성공).</summary>
         public static float GaugeFillPerFail(int level) => Mathf.Max(15f, Mathf.Round(SuccessChance(level) * 80f));
@@ -124,13 +124,16 @@ namespace KeycapIdle
         public static double LubeCost(int level) => Math.Ceiling(EnhanceCost(level) * 1.0);
         public static double TapeCost(int level) => Math.Ceiling(EnhanceCost(level) * 4);
 
-        /// <summary>게이지·윤활유까지 더한 실제 성공 확률.</summary>
+        /// <summary>실제 성공 확률: 게이지가 가득이면 100%, 아니면 기본 확률 + 윤활유.</summary>
         public static float EffectiveChance(int level, float gauge, bool lube)
         {
             if (level >= MaxLevel) return 0;
             if (gauge >= 100f) return 1f;
-            return Mathf.Min(1f, SuccessChance(level) + GaugeMaxBonus * gauge / 100f + (lube ? LubeBonus : 0f));
+            return Mathf.Min(1f, SuccessChance(level) + (lube ? LubeBonus : 0f));
         }
+
+        /// <summary>자동 강화는 여기까지만 (그 뒤는 직접 강화).</summary>
+        public const int AutoEnhanceMax = 12;
 
         /// <summary>전체 기준 파괴 확률 (화면 표시용).</summary>
         public static float BreakChanceTotal(int level, float gauge = 0, bool lube = false) =>

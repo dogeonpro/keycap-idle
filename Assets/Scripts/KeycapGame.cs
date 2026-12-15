@@ -267,10 +267,10 @@ namespace KeycapIdle
 
         void ToggleAutoEnhance()
         {
-            if (!AutoEnhanceUnlocked || data.level >= KeycapData.BreakFromLevel) return;
+            if (!AutoEnhanceUnlocked || data.level >= KeycapData.AutoEnhanceMax) return;
             autoEnhanceOn = !autoEnhanceOn;
             autoEnhanceWait = 0.2f;
-            Toast(autoEnhanceOn ? $"자동 강화 시작!\nTP가 모이면 알아서 강화해요 (+{KeycapData.BreakFromLevel}에서 멈춰요)" : "자동 강화를 껐어요", 2f);
+            Toast(autoEnhanceOn ? $"자동 강화 시작!\nTP가 모이면 알아서 강화해요 (+{KeycapData.AutoEnhanceMax}에서 멈춰요)" : "자동 강화를 껐어요", 2f);
             RefreshHud();
         }
 
@@ -278,10 +278,10 @@ namespace KeycapIdle
         {
             if (!autoEnhanceOn) return;
             if (!AutoEnhanceUnlocked) { autoEnhanceOn = false; return; } // 초기화 등
-            if (data.level >= KeycapData.BreakFromLevel)
+            if (data.level >= KeycapData.AutoEnhanceMax)
             {
                 autoEnhanceOn = false;
-                Toast($"+{KeycapData.BreakFromLevel} 도착! 자동 강화 끝\n여기부터는 부서질 수 있으니 직접 강화해요", 3f);
+                Toast($"+{KeycapData.AutoEnhanceMax} 도착! 자동 강화 끝\n여기부터는 직접 강화해요", 3f);
                 RefreshHud();
                 return;
             }
@@ -1381,7 +1381,7 @@ namespace KeycapIdle
             UI.Place(lubeBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(-255, -425), new Vector2(490, 110));
             shieldBtn = UI.Btn(root, "", Palette.Purple, 32, OpenStore);
             UI.Place(shieldBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(255, -425), new Vector2(490, 110));
-            // 자동 강화 (+15 이상에서 부서져 본 친구만): 보호 테이프 자리에 나와요 (테이프는 +15부터, 자동 강화는 +15 아래에서만)
+            // 자동 강화 (+15 이상에서 부서져 본 친구만): 보호 테이프 자리에 나와요 (테이프는 +15부터, 자동 강화는 +12 아래에서만)
             autoEnhBtn = UI.Btn(root, "", KeycapTier.Hex("#2F9A8A"), 32, ToggleAutoEnhance);
             UI.Place(autoEnhBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(255, -425), new Vector2(490, 110));
             foreach (var (btn, icon) in new[] { (lubeBtn, "lube"), (shieldBtn, "tape"), (autoEnhBtn, "hammer") })
@@ -1579,14 +1579,14 @@ namespace KeycapIdle
                 : AdText($"보호 테이프\n<size=28>{NumberFormat.Fmt(KeycapData.TapeCost(lv))} TP 또는 광고</size>");
             shieldBtn.Image.color = data.shield ? Palette.Disabled : Palette.Purple;
 
-            bool showAuto = AutoEnhanceUnlocked && lv < KeycapData.BreakFromLevel && !data.shield;
+            bool showAuto = AutoEnhanceUnlocked && lv < KeycapData.AutoEnhanceMax && !data.shield;
             autoEnhBtn.Image.gameObject.SetActive(showAuto);
             if (showAuto)
             {
                 bool waiting = autoEnhanceOn && !enhancing && data.points < cost;
-                autoEnhBtn.Label.text = !autoEnhanceOn ? $"자동 강화 켜기\n<size=26>+{KeycapData.BreakFromLevel}까지 알아서 강화</size>"
+                autoEnhBtn.Label.text = !autoEnhanceOn ? $"자동 강화 켜기\n<size=26>+{KeycapData.AutoEnhanceMax}까지 알아서 강화</size>"
                     : waiting ? "자동 강화 중 (끄기)\n<size=26><color=#FFE066>TP 모으는 중...</color></size>"
-                    : $"자동 강화 중 (끄기)\n<size=26>+{KeycapData.BreakFromLevel}에서 멈춰요</size>";
+                    : $"자동 강화 중 (끄기)\n<size=26>+{KeycapData.AutoEnhanceMax}에서 멈춰요</size>";
                 autoEnhBtn.Image.color = autoEnhanceOn ? KeycapTier.Hex("#3CC4A8") : KeycapTier.Hex("#2F9A8A");
             }
 
