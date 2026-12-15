@@ -657,6 +657,27 @@ namespace KeycapIdle
             return s;
         }
 
+        /// <summary>진짜 3D 키캡 사진 (둥근 액자). 3D를 못 쓰는 폰이면 null.</summary>
+        RawImage CapPhoto(Transform parent, int kind, int level, Vector2 anchor, Vector2 pos, Vector2 size)
+        {
+            if (cap3d == null) return null;
+            var frame = UI.Img(parent, KeycapTier.Hex("#0E0F15"), true, 1.6f);
+            frame.raycastTarget = false;
+            UI.Place(frame.rectTransform, anchor, pos, size);
+            frame.gameObject.AddComponent<Mask>().showMaskGraphic = true;
+            var raw = UI.Rect("Photo", frame.rectTransform).gameObject.AddComponent<RawImage>();
+            raw.texture = cap3d.Snapshot(kind, level, 256);
+            raw.raycastTarget = false;
+            UI.Stretch(raw.rectTransform);
+            return raw;
+        }
+
+        static int TierFirstLevel(int tier)
+        {
+            for (int lv = 0; lv <= KeycapData.MaxLevel; lv++) if (KeycapData.TierIndex(lv) == tier) return lv;
+            return 0;
+        }
+
         Image IconImage(Transform parent, string name)
         {
             var img = UI.Img(parent, Color.white, false);
@@ -1021,9 +1042,9 @@ namespace KeycapIdle
             float barBottom = -barH / 2f;
             var tagGold = UI.Label(stage, "+5%", 32, Palette.Yellow);
             UI.AddOutline(tagGold, 3);
-            UI.Place(tagGold.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(-195, barBottom + barH * (goldLo + goldHi) / 200f), new Vector2(110, 44));
+            UI.Place(tagGold.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(-212, barBottom + barH * (goldLo + goldHi) / 200f), new Vector2(84, 44));
             var tagGood = UI.Label(stage, "+2%", 26, KeycapTier.Hex("#E8D98A"));
-            UI.Place(tagGood.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(-200, barBottom + barH * (goldHi + goodW / 2f) / 100f), new Vector2(100, 36));
+            UI.Place(tagGood.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(-212, barBottom + barH * (goldHi + goodW / 2f) / 100f), new Vector2(84, 36));
             var fireTxt = UI.Label(stage, "불 세기", 26, KeycapTier.Hex("#8C92C8"));
             UI.Place(fireTxt.rectTransform, new Vector2(0.5f, 0), new Vector2(-300, 14), new Vector2(160, 40));
 
@@ -1048,11 +1069,30 @@ namespace KeycapIdle
             var capTxt = UI.Label(capTop.transform, "+" + lv, 54, tier.Text);
             UI.Stretch(capTxt.rectTransform);
 
+            // 3D 키캡이 있으면 지금 강화하는 진짜 키캡을 그대로 보여 줘요 (달굴수록 하얗게 달아오르고, 내리치면 눌려요)
+            bool live = cap3d != null;
+            if (live)
+            {
+                anvilTop.gameObject.SetActive(false); anvilFoot.gameObject.SetActive(false);
+                capRt.gameObject.SetActive(false); glow.gameObject.SetActive(false);
+                var liveFrame = UI.Img(stage, KeycapTier.Hex("#0E0F15"), true, 2f);
+                liveFrame.raycastTarget = false;
+                UI.Place(liveFrame.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(135, 10), new Vector2(560, 416));
+                liveFrame.gameObject.AddComponent<Mask>().showMaskGraphic = true;
+                var liveImg = UI.Rect("LiveCap", liveFrame.rectTransform).gameObject.AddComponent<RawImage>();
+                liveImg.texture = cap3d.Texture;
+                liveImg.raycastTarget = false;
+                UI.Stretch(liveImg.rectTransform);
+                var capName = UI.Label(stage, data.capKind == 0 ? KeycapData.FullName(lv) : $"+{lv} {CapKinds.Names[data.capKind]}", 28, Color.white);
+                UI.AddOutline(capName, 2);
+                UI.Place(capName.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(135, -235), new Vector2(560, 40));
+            }
+
             // 망치: 손잡이 끝을 축으로 들었다가 내리쳐요
             var hammerRt = UI.Rect("ForgeHammer", stage);
             hammerRt.anchorMin = hammerRt.anchorMax = new Vector2(0.5f, 0.5f);
             hammerRt.pivot = new Vector2(0.5f, 0.5f);
-            hammerRt.anchoredPosition = new Vector2(320, -80); hammerRt.sizeDelta = Vector2.zero;
+            hammerRt.anchoredPosition = new Vector2(340, -80); hammerRt.sizeDelta = Vector2.zero;
             var hammer = IconImage(hammerRt, "hammer");
             hammer.rectTransform.pivot = new Vector2(0.78f, 0.22f); // 손잡이 끝
             hammer.rectTransform.anchorMin = hammer.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
@@ -1066,7 +1106,7 @@ namespace KeycapIdle
             UI.Stretch(flash.rectTransform);
             var bang = UI.Label(stage, "", 96, Palette.Yellow);
             UI.AddOutline(bang, 5);
-            UI.Place(bang.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(110, 170), new Vector2(500, 130));
+            UI.Place(bang.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(135, 165), new Vector2(500, 130));
 
             // 아래: 결과 / 꾹 누르기 버튼 / 망치 없이 강화
             var result = UI.Label(win, "", 50, Color.white);
@@ -1123,12 +1163,14 @@ namespace KeycapIdle
                 hammerRt.localRotation = Quaternion.Euler(0, 0, Mathf.Lerp(restAngle, raisedAngle, started ? Mathf.Min(1f, k * 1.6f + 0.25f) : 0f));
                 float shake = k > 0.85f ? (k - 0.85f) * 50f : 0f;
                 capRt.anchoredPosition = new Vector2(110 + UnityEngine.Random.Range(-shake, shake), -118);
+                if (live) { cap3d.SetCharge(0.85f * k); cap3d.SetShake(started ? 0.002f + 0.02f * Mathf.Max(0f, k - 0.6f) : 0f); }
                 btn.rectTransform.localScale = Vector3.one * (held ? 0.95f : 1f);
                 btnTxt.text = !started ? "꾹 눌러서 달구기\n<size=30>금색 칸에서 손을 떼면 쾅!</size>"
                     : temp >= goldLo - goodW && temp <= goldHi + goodW ? "<color=#FFF3A0>지금이에요! 손을 떼요!</color>"
                     : temp > goldHi + goodW ? "<color=#FFD0C0>너무 뜨거워져요!</color>" : "달구는 중...";
                 yield return null;
             }
+            if (live) { cap3d.SetCharge(0); cap3d.SetShake(0); }
             if (!started || openPanel != panel) { forging = false; yield break; } // "망치 없이 강화"
 
             float bonus = temp >= 100f ? 0f : temp >= goldLo && temp <= goldHi ? KeycapData.HammerPerfect
@@ -1146,7 +1188,8 @@ namespace KeycapIdle
             bool hit = bonus > 0;
             Color sparkC = bonus >= KeycapData.HammerPerfect ? Palette.Yellow : bonus > 0 ? KeycapTier.Hex("#FFB347") : KeycapTier.Hex("#9AA0C8");
             sfx.PlayOneShot(crashClip, hit ? 0.5f : 0.25f);
-            if (hit) { Haptics.Success(); StartCoroutine(ForgeSparksCo(stage, new Vector2(110, -40), sparkC, bonus >= KeycapData.HammerPerfect ? 22 : 12)); }
+            if (live) { cap3d.Press(); if (bonus >= KeycapData.HammerPerfect) cap3d.Spin(); }
+            if (hit) { Haptics.Success(); StartCoroutine(ForgeSparksCo(stage, new Vector2(140, -20), sparkC, bonus >= KeycapData.HammerPerfect ? 22 : 12)); }
             else Haptics.Fail();
             bang.text = bonus >= KeycapData.HammerPerfect ? "쾅!!" : bonus > 0 ? "쾅!" : temp >= 100f ? "치익..." : "틱...";
             bang.color = sparkC;
@@ -2336,8 +2379,18 @@ namespace KeycapIdle
             for (int i = 0; i < KeycapData.Tiers.Length; i++)
             {
                 int c = i % 4, r = i / 4;
+                var cellPos = new Vector2(-330 + c * 220, -205 - r * 205);
+                if (i <= bestTier && cap3d != null)
+                {
+                    // 진짜 키캡 사진 + 이름
+                    CapPhoto(win, 0, TierFirstLevel(i), new Vector2(0.5f, 1), cellPos, new Vector2(150, 140));
+                    var tn = UI.Label(win, KeycapData.Tiers[i].Name, 26, Color.white);
+                    UI.Place(tn.rectTransform, new Vector2(0.5f, 1), cellPos + new Vector2(0, -142), new Vector2(205, 36));
+                    UI.BestFit(tn, 14);
+                    continue;
+                }
                 var cap = KeycapView.Create(win, 30, 22);
-                UI.Place(cap.Rect, new Vector2(0.5f, 1), new Vector2(-330 + c * 220, -205 - r * 205), new Vector2(195, 175));
+                UI.Place(cap.Rect, new Vector2(0.5f, 1), cellPos, new Vector2(195, 175));
                 if (i <= bestTier) cap.SetTier(i);
                 else cap.SetUnknown();
             }
@@ -2464,7 +2517,14 @@ namespace KeycapIdle
                 ol.effectColor = Palette.Yellow; ol.effectDistance = new Vector2(4, -4);
             }
             float icon = small ? 92 : 120;
-            if (open || !hidden)
+            if ((open || !hidden) && cap3d != null)
+            {
+                // 진짜 키캡 사진: 열린 키캡은 지금 단계 모습, 잠긴 키캡은 +0 그림자
+                int shotLv = !open ? 0 : k == data.capKind ? data.level : data.capLevel[k];
+                var ph = CapPhoto(tile.Image.transform, k, shotLv, new Vector2(0.5f, 1), new Vector2(0, -8), new Vector2(icon, icon));
+                if (!open) ph.color = new Color(0.22f, 0.22f, 0.28f, 1f);
+            }
+            else if (open || !hidden)
             {
                 var ic = IconImage(tile.Image.transform, CapKinds.IconName(k));
                 UI.Place(ic.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -8), new Vector2(icon, icon));

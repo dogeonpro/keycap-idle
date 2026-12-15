@@ -93,7 +93,8 @@ namespace KeycapIdle
             m.SetFloat("_RoughAmount", SurfaceByTier[tier, 4]);
             m.SetFloat("_Grain", 0); // 진짜 사진이 있으면 가짜 질감은 끔
         }
-        int tierIndex;
+        int tierIndex, curLevel;
+        KeycapDof dof;
         Color baseColor;
 
         /// <summary>셰이더를 못 쓰는 환경이면 null (그때는 2D 키캡으로 대체).</summary>
@@ -194,7 +195,7 @@ namespace KeycapIdle
             // 빛 번짐(블룸): 밝기 1을 넘는 빛을 담을 수 있는 폰에서만 켬
             bool bloomOk = KeycapBloom.DeviceCanBloom();
             cam.allowHDR = bloomOk;
-            KeycapDof.Attach(cam); // 아웃포커스 (블룸보다 먼저)
+            dof = KeycapDof.Attach(cam); // 아웃포커스 (블룸보다 먼저)
             if (bloomOk) bloom = KeycapBloom.Attach(cam);
 
             // 조명: 진열장처럼 위에서 내리쬐는 스포트라이트(그림자) + 양옆 뒤에서 테두리를 살리는 빛
@@ -273,9 +274,74 @@ namespace KeycapIdle
             if (legendRT != null) legendRT.Release();
         }
 
+        /// <summary>지금 키캡이 찍히는 화면 (다른 창에서 같은 키캡을 보여 줄 때).</summary>
+        public Texture Texture => rt;
+
+        readonly Dictionary<long, Texture2D> snaps = new Dictionary<long, Texture2D>();
+
+        /// <summary>
+        /// 키캡 사진 한 장 (도감·키캡 트리 칸에 쓰는 진짜 3D 키캡). 같은 종류·단계는 한 번만 찍고 다시 써요.
+        /// 찍는 동안만 잠깐 그 키캡으로 바꿨다가 원래대로 돌려놔요.
+        /// </summary>
+        public Texture2D Snapshot(int snapKind, int level, int px = 256)
+        {
+            long key = ((long)snapKind << 32) | ((long)level << 12) | (uint)px;
+            if (snaps.TryGetValue(key, out var have) && have != null) return have;
+
+            int oldKind = kind, oldLevel = curLevel;
+            var oldPos = cam.transform.localPosition; var oldRot = cam.transform.localRotation;
+            var oldTarget = cam.targetTexture;
+            float oldFocus = dof != null ? dof.focus : 0f;
+            bool fxOn = fx != null && fx.gameObject.activeSelf;
+            var oldCapPos = cap.localPosition; var oldCapRot = cap.localRotation; var oldCapScale = cap.localScale;
+            var oldStem = stem.localPosition;
+
+            SetKind(snapKind);
+            Set(level);
+            if (fx != null) fx.gameObject.SetActive(false);
+            float sc = CapKinds.Shapes[snapKind][10];
+            cap.localPosition = new Vector3(0, CapRestY, 0);
+            cap.localRotation = Quaternion.Euler(0, -14f, 0);
+            cap.localScale = Vector3.one * sc;
+            stem.localPosition = new Vector3(0, 0.28f, 0);
+            var mat = capRenderer.sharedMaterial;
+            mat.SetColor("_EmissionColor", baseColor * glow * 0.85f);
+
+            float far = Mathf.Max(1f, CapKinds.Shapes[snapKind][0] * sc * 0.85f); // 넓은 키캡은 조금 멀리서
+            var target = rig.position + new Vector3(0, 0.5f, 0.05f);
+            cam.transform.position = target + new Vector3(0, 1.25f, -2.45f) * far;
+            cam.transform.LookAt(target);
+            if (dof != null) dof.focus = Vector3.Distance(cam.transform.position, target);
+
+            var tmp = RenderTexture.GetTemporary(px, px, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default, 4);
+            cam.targetTexture = tmp;
+            cam.Render();
+            var prev = RenderTexture.active;
+            RenderTexture.active = tmp;
+            var tex = new Texture2D(px, px, TextureFormat.RGB24, false) { name = "KeycapSnap", wrapMode = TextureWrapMode.Clamp };
+            tex.ReadPixels(new Rect(0, 0, px, px), 0, 0);
+            tex.Apply(false, true);
+            RenderTexture.active = prev;
+            RenderTexture.ReleaseTemporary(tmp);
+
+            // 원래대로
+            cam.targetTexture = oldTarget;
+            cam.transform.localPosition = oldPos; cam.transform.localRotation = oldRot;
+            if (dof != null) dof.focus = oldFocus;
+            if (fx != null) fx.gameObject.SetActive(fxOn);
+            cap.localPosition = oldCapPos; cap.localRotation = oldCapRot; cap.localScale = oldCapScale;
+            stem.localPosition = oldStem;
+            SetKind(oldKind);
+            Set(oldLevel);
+
+            snaps[key] = tex;
+            return tex;
+        }
+
         public void Set(int level)
         {
             tierIndex = KeycapData.TierIndex(level);
+            curLevel = level;
             skin = CapSkins.Get(kind, level); // 키캡 종류마다 다른 강화 모습
             bool glassy = skin.Alpha < 0.99f;
 
