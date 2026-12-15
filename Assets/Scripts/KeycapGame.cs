@@ -1756,29 +1756,43 @@ namespace KeycapIdle
             UI.Place(sellText.rectTransform, new Vector2(1, 0.5f), new Vector2(-40, 0), new Vector2(380, 140));
 
             // 장인 게이지 (실패할수록 차오름, 가득 차면 무조건 성공)
-            var gaugeBg = UI.Img(root, Palette.Socket, true, 1f).rectTransform;
-            UI.Place(gaugeBg, new Vector2(0.5f, 0.5f), new Vector2(0, -322), new Vector2(1000, 52));
+            var gaugeBg = UI.Img(root, KeycapTier.Hex("#14162E"), true, 1f).rectTransform;
+            UI.Place(gaugeBg, new Vector2(0.5f, 0.5f), new Vector2(0, -328), new Vector2(1000, 60));
+            UI.AddOutline(gaugeBg.GetComponent<Image>(), 2f);
             gaugeRoot = gaugeBg.gameObject;
             gaugeFill = UI.Img(gaugeBg, Palette.Orange, true, 1f).rectTransform;
             UI.Anchors(gaugeFill, 0, 0, 0, 1);
             gaugeFill.offsetMin = gaugeFill.offsetMax = Vector2.zero;
-            gaugeText = UI.Label(gaugeBg, "", 28, Color.white);
+            gaugeText = UI.Label(gaugeBg, "", 30, Color.white);
             UI.Stretch(gaugeText.rectTransform);
+            UI.AddOutline(gaugeText, 2f);
 
             // 강화 도우미 아이템: 윤활유(성공 +10%), 보호 테이프(파괴 방지)
             lubeBtn = UI.Btn(root, "", Palette.Blue, 32, OpenStore);
-            UI.Place(lubeBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(-255, -425), new Vector2(490, 110));
+            UI.Place(lubeBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(-255, -440), new Vector2(490, 116));
             shieldBtn = UI.Btn(root, "", Palette.Purple, 32, OpenStore);
-            UI.Place(shieldBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(255, -425), new Vector2(490, 110));
+            UI.Place(shieldBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(255, -440), new Vector2(490, 116));
             // 자동 강화 (+15 이상에서 부서져 본 친구만): 보호 테이프 자리에 나와요 (테이프는 +15부터, 자동 강화는 +12 아래에서만)
             autoEnhBtn = UI.Btn(root, "", KeycapTier.Hex("#2F9A8A"), 32, ToggleAutoEnhance);
-            UI.Place(autoEnhBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(255, -425), new Vector2(490, 110));
+            UI.Place(autoEnhBtn.Image.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(255, -440), new Vector2(490, 116));
             foreach (var (btn, icon) in new[] { (lubeBtn, "lube"), (shieldBtn, "tape"), (autoEnhBtn, "hammer") })
             {
                 var ic = IconImage(btn.Image.transform, icon);
                 UI.Place(ic.rectTransform, new Vector2(0, 0.5f), new Vector2(8, 0), new Vector2(100, 100));
                 btn.Label.rectTransform.offsetMin = new Vector2(100, btn.Label.rectTransform.offsetMin.y);
             }
+        }
+
+        /// <summary>도우미 버튼이 하나만 보이면 가운데에 넓게, 둘이면 왼쪽·오른쪽 반씩.</summary>
+        void LayoutItemButtons()
+        {
+            bool hasL = lubeBtn.Image.gameObject.activeSelf;
+            var r = shieldBtn.Image.gameObject.activeSelf ? shieldBtn : autoEnhBtn;
+            bool hasR = r.Image.gameObject.activeSelf;
+            void Put(UIButton b, float x, float w) { var rt = b.Image.rectTransform; rt.anchoredPosition = new Vector2(x, -440); rt.sizeDelta = new Vector2(w, 116); }
+            if (hasL && hasR) { Put(lubeBtn, -255, 490); Put(r, 255, 490); }
+            else if (hasL) Put(lubeBtn, 0, 700);
+            else if (hasR) Put(r, 0, 700);
         }
 
         void BuildBottom(RectTransform root)
@@ -1951,8 +1965,8 @@ namespace KeycapIdle
                 gaugeFill.GetComponent<Image>().color = data.gauge >= 100f ? Palette.Yellow : Palette.Orange;
                 gaugeText.color = data.gauge >= 100f ? KeycapTier.Hex("#3D2A05") : Color.white;
                 gaugeText.text = data.gauge >= 100f
-                    ? "장인 게이지 가득! 다음 강화는 무조건 성공"
-                    : $"장인 게이지 {Mathf.FloorToInt(data.gauge)}%  <size=24>(실패할수록 차요, 가득 차면 무조건 성공)</size>";
+                    ? "장인 게이지 가득! 다음 강화는 무조건 성공!"
+                    : $"장인 게이지 {Mathf.FloorToInt(data.gauge)}%  <size=26><color=#FFD9A0>실패하면 차요 · 가득 차면 무조건 성공!</color></size>";
             }
 
             // 강화 도우미 아이템
@@ -1979,6 +1993,8 @@ namespace KeycapIdle
                     : $"자동 강화 중 (끄기)\n<size=26>+{KeycapData.AutoEnhanceMax}에서 멈춰요</size>";
                 autoEnhBtn.Image.color = autoEnhanceOn ? KeycapTier.Hex("#3CC4A8") : KeycapTier.Hex("#2F9A8A");
             }
+
+            LayoutItemButtons();
 
             ResetChallengeDay();
             int left = ChallengeLeft;

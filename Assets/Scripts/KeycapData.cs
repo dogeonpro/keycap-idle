@@ -404,7 +404,7 @@ namespace KeycapIdle
             int i = 0;
             while (i < Units.Length - 1 && v >= unit * 10000) { unit *= 10000; i++; }
             double x = v / unit;
-            return (x >= 100 ? Math.Floor(x).ToString("0", Inv) : x.ToString("0.#", Inv)) + Units[i];
+            return (x >= 100 ? Math.Floor(x).ToString("N0", Inv) : x.ToString("0.#", Inv)) + Units[i]; // 2,479만처럼 쉼표
         }
 
         public static string Rate(double v) => v < 100 ? v.ToString("0.#", Inv) : Fmt(v);
