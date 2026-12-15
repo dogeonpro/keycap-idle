@@ -307,8 +307,24 @@ namespace KeycapIdle
         {
             if (enhancing) return;
             if (data.level >= KeycapData.MaxLevel) { Fail("이미 최고 단계예요! 대단해요!"); return; }
+            // 장인의 망치가 있으면: 강화하기 전에 불 온도 맞추기 먼저 (끝나면 바로 강화)
+            if (!skipHammer && HammerUsable && data.points >= KeycapData.EnhanceCost(data.level)) { OpenForge(); return; }
+            skipHammer = false;
             if (!Spend(KeycapData.EnhanceCost(data.level))) return;
             StartCoroutine(EnhanceCo());
+        }
+
+        bool skipHammer; // 망치 게임이 끝났거나 "망치 없이 강화"를 눌렀을 때 1번
+
+        /// <summary>지금 강화하기를 누르면 망치 게임이 나올지.</summary>
+        bool HammerUsable => data.hammerTickets > 0 && data.hammerBonus <= 0 && data.level >= KeycapData.HammerFromLevel
+            && data.level < KeycapData.MaxLevel && KeycapData.EffectiveChance(data.level, data.gauge, data.lube) < 1f;
+
+        void EnhanceAfterForge()
+        {
+            ClosePanel();
+            skipHammer = true;
+            OnEnhance();
         }
 
         IEnumerator EnhanceCo()
@@ -828,14 +844,9 @@ namespace KeycapIdle
                 hammerReady ? $"<color=#FFB347>+{NumberFormat.Percent(data.hammerBonus)}</color> 준비됨!\n다음 강화에 써요"
                 : hammerLow ? $"<color=#FFB347>+{KeycapData.HammerFromLevel}</color>부터 쓸 수 있어요\n불 온도 맞추기 게임"
                 : already100 ? "지금은 성공 확률이\n이미 <color=#FFB347>100%</color>예요"
-                : data.hammerTickets > 0 ? $"불 온도를 맞추면\n다음 강화 최대 <color=#FFB347>+5%</color>  <size=22>({data.hammerTickets}개 있음)</size>"
-                : "불 온도를 맞추면\n다음 강화 최대 <color=#FFB347>+5%</color>");
-            if (!hammerReady && !hammerLow && !already100 && !max && data.hammerTickets > 0)
-            {
-                var use = UI.Btn(r, $"망치 쓰기\n<size=26>{data.hammerTickets}개 있음</size>", KeycapTier.Hex("#C8822E"), 30, OpenForge);
-                UI.Place(use.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(335, 125));
-            }
-            else StoreButtons(r, max || hammerReady, KeycapData.HammerCost(lv), KeycapTier.Hex("#C8822E"), GetHammer, GetHammer,
+                : data.hammerTickets > 0 ? $"강화할 때 불 온도 맞추기\n최대 <color=#FFB347>+5%</color>  <color=#FFE066>({data.hammerTickets}개 있음)</color>"
+                : "강화할 때 불 온도 맞추기\n최대 <color=#FFB347>+5%</color>");
+            StoreButtons(r, max || hammerReady, KeycapData.HammerCost(lv), KeycapTier.Hex("#C8822E"), GetHammer, GetHammer,
                 hammerLow ? $"+{KeycapData.HammerFromLevel}부터" : already100 ? "이미 100%" : null,
                 hammerLow ? $"장인의 망치는 +{KeycapData.HammerFromLevel}부터 쓸 수 있어요!" : "지금은 성공 확률이 이미 100%라\n망치가 필요 없어요!",
                 hammerReady ? "준비됨" : null, tool: 2);
@@ -940,12 +951,15 @@ namespace KeycapIdle
             return KeycapData.ToolAdLimit[tool] - data.adToolUses[tool];
         }
 
-        /// <summary>망치를 얻으면 바로 불 온도 맞추기를 해요.</summary>
+        /// <summary>망치는 가지고 있다가, 강화하기를 누를 때 불 온도 맞추기로 써요.</summary>
         void GetHammer()
         {
             data.hammerTickets++;
+            Play(discoverClip);
+            Toast($"장인의 망치 {data.hammerTickets}개!\n강화하기를 누르면 불 온도 맞추기를 해요", 2.5f);
             Save();
-            OpenForge();
+            RefreshHud();
+            ShowStoreTab(0);
         }
 
         // ───────────────────────── 장인의 망치: 불 온도 맞추기 ─────────────────────────
@@ -955,7 +969,7 @@ namespace KeycapIdle
 
         void OpenForge()
         {
-            if (data.hammerTickets <= 0 || enhancing) return;
+            if (data.hammerTickets <= 0 || enhancing || forging) return;
             var win = OpenPanel("장인의 망치", 1340, false);
             StartCoroutine(ForgeCo(win));
         }
@@ -1016,7 +1030,7 @@ namespace KeycapIdle
             var result = UI.Label(win, "", 54, Color.white);
             UI.AddOutline(result, 4);
             UI.Place(result.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 50), new Vector2(900, 150));
-            var later = UI.Btn(win, "나중에 할래요", Palette.Disabled, 36, ClosePanel);
+            var later = UI.Btn(win, "망치 없이 강화", Palette.Disabled, 36, EnhanceAfterForge);
             UI.Place(later.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 40), new Vector2(400, 110));
 
             var panel = openPanel;
@@ -1059,7 +1073,7 @@ namespace KeycapIdle
                 tempTxt.color = c;
                 yield return null;
             }
-            if (!started || openPanel != panel) { forging = false; yield break; } // "나중에 할래요"
+            if (!started || openPanel != panel) { forging = false; yield break; } // "망치 없이 강화"
 
             float bonus = temp >= 100f ? 0f : temp >= goldLo && temp <= goldHi ? KeycapData.HammerPerfect
                 : temp >= goldLo - goodW && temp <= goldHi + goodW ? KeycapData.HammerGood : 0f;
@@ -1074,7 +1088,7 @@ namespace KeycapIdle
             else { result.text = "<color=#B8BEE8>조금 미지근해요...</color>\n<size=40>이번엔 효과가 없어요</size>"; Play(errorClip); Haptics.Fail(); }
             yield return new WaitForSecondsRealtime(1.8f);
             forging = false;
-            if (openPanel == panel) ShowStoreTab(0);
+            if (openPanel == panel) EnhanceAfterForge(); // 바로 강화!
         }
 
         static float testForgeRelease = -1f; // 테스트용: 이 온도에서 손을 뗌 (0 = 금색 칸 가운데)
@@ -1922,7 +1936,8 @@ namespace KeycapIdle
             sellText.text = $"판매가\n{NumberFormat.Fmt(SellValue(lv))} TP";
 
             double cost = KeycapData.EnhanceCost(lv);
-            enhanceBtn.Label.text = max ? "최고 단계!" : $"강화하기\n<size=40>{NumberFormat.Fmt(cost)} TP</size>";
+            enhanceBtn.Label.text = max ? "최고 단계!" : HammerUsable ? $"강화하기\n<size=36>{NumberFormat.Fmt(cost)} TP · 망치 {data.hammerTickets}</size>"
+                : $"강화하기\n<size=40>{NumberFormat.Fmt(cost)} TP</size>";
             enhanceBtn.Image.color = (!max && !enhancing && data.points >= cost) ? Palette.Orange : Palette.Disabled;
             sellBtn.Label.text = $"판매하기\n<size=36>+{NumberFormat.Fmt(SellValue(lv))}</size>";
             sellBtn.Image.color = enhancing ? Palette.Disabled : Palette.Green;
@@ -2512,7 +2527,7 @@ namespace KeycapIdle
                 if (data.lube) tp += KeycapData.LubeCost(data.level);
                 else { data.lube = true; got = "윤활유"; }
             }
-            if (day == 3) { data.hammerTickets++; got = "장인의 망치 1개 (상점에서 써요)"; }
+            if (day == 3) { data.hammerTickets++; got = "장인의 망치 1개 (+15부터 강화할 때 써요)"; }
             if (day == 6)
             {
                 if (data.shield) tp += KeycapData.TapeCost(data.level);
