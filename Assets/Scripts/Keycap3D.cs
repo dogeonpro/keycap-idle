@@ -66,6 +66,12 @@ namespace KeycapIdle
             { 2, 1.8f, 0.15f, 0.25f, 0.3f }, // 전설의 아티산 (광택 금)
         };
 
+        readonly List<Transform> heroRow = new List<Transform>();
+
+        /// <summary>주변 부품(케이스, 옆 키캡)에 재질 사진 입히기. surf가 아직 없으면 나중에 다시.</summary>
+        void ApplySurfaceTo(Material m, int tier) { pendingSurf.Add((m, tier)); }
+        readonly List<(Material, int)> pendingSurf = new List<(Material, int)>();
+
         void ApplySurface(Material m, int tier)
         {
             int kind = tier >= 0 ? (int)SurfaceByTier[tier, 0] : -1;
@@ -120,8 +126,29 @@ namespace KeycapIdle
             blobMat.SetTexture("_MainTex", MakeBlobTexture());
             blobMat.SetFloat("_Strength", 0.75f);
             var blobT = NewPart("ContactShadow", MakeQuad(1.7f), blobMat, rig);
-            blobT.localPosition = new Vector3(0.05f, 0.002f, 0.08f);
+            blobT.localPosition = new Vector3(0.05f, 0.202f, 0.08f);
             blobT.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            // 키보드: 금속 케이스 + 주변 키캡 (진짜 키보드 위에 있는 것처럼, 카메라 심도로 흐리게)
+            var caseMat = MakeMat(lit, KeycapTier.Hex("#3A3D46"), 0.85f, 0.55f);
+            var kbCase = NewPart("KeyboardCase", MakeCapMesh(6.6f, 5.2f, 0.25f, 6.6f, 5.2f, 0.25f, 0.34f, 0f, 0f, 0.05f, false), caseMat, rig);
+            kbCase.localPosition = new Vector3(0, -0.14f, 1.95f); // 윗판 높이 0.2 (스위치 아랫부분은 판 속에), 앞 모서리는 주인공 바로 앞
+            ApplySurfaceTo(caseMat, 7); // 알루미늄 헤어라인
+            var neighbourMat = MakeMat(lit, KeycapTier.Hex("#2E3038"), 0f, 0.25f); // 검은 PBT 키캡
+            ApplySurfaceTo(neighbourMat, 2);
+            var nMesh = MakeCapMesh(1f, 1f, 0.12f, CapTopW, CapTopD, 0.16f, CapH, Dish, TopShiftZ, Fillet, true);
+            float[] rowZ = { 0f, 1.06f, 2.12f, 3.18f };   // 주인공은 맨 앞줄 (카메라를 가리지 않게)
+            float[] rowShift = { 0f, -0.25f, -0.5f, -0.75f }; // 실제 키보드처럼 줄마다 엇갈림
+            for (int r = 0; r < rowZ.Length; r++)
+                for (int c = -3; c <= 3; c++)
+                {
+                    if (r == 0 && c == 0) continue; // 가운데는 주인공 키캡 자리
+                    float x = c * 1.06f + rowShift[r];
+                    if (Mathf.Abs(x) > 3.2f) continue;
+                    var nb = NewPart("Neighbour", nMesh, neighbourMat, rig);
+                    nb.localPosition = new Vector3(x, CapRestY, rowZ[r]);
+                    if (r == 0) heroRow.Add(nb);
+                }
 
             // 기계식 스위치: 하부 하우징(불투명) + 상부 하우징(투명) + 십자 축
             var housingMat = MakeMat(lit, KeycapTier.Hex("#2A2A2E"), 0, 0.45f);
@@ -161,6 +188,7 @@ namespace KeycapIdle
             // 빛 번짐(블룸): 밝기 1을 넘는 빛을 담을 수 있는 폰에서만 켬
             bool bloomOk = KeycapBloom.DeviceCanBloom();
             cam.allowHDR = bloomOk;
+            KeycapDof.Attach(cam); // 아웃포커스 (블룸보다 먼저)
             if (bloomOk) bloom = KeycapBloom.Attach(cam);
 
             // 조명: 진열장처럼 위에서 내리쬐는 스포트라이트(그림자) + 양옆 뒤에서 테두리를 살리는 빛
@@ -205,6 +233,9 @@ namespace KeycapIdle
                 Resources.Load<Texture2D>("Surfaces/Wood_Color"), Resources.Load<Texture2D>("Surfaces/Wood_Normal"), Resources.Load<Texture2D>("Surfaces/Wood_Rough"),
                 Resources.Load<Texture2D>("Surfaces/Metal_Color"), Resources.Load<Texture2D>("Surfaces/Metal_Normal"), Resources.Load<Texture2D>("Surfaces/Metal_Rough"),
             };
+
+            foreach (var (pm, pt) in pendingSurf) ApplySurface(pm, pt);
+            if (opaqueMat.HasProperty("_Grain")) foreach (var (pm, _) in pendingSurf) pm.SetFloat("_Grain", 0.3f);
 
             // UI 카드: 둥근 사진 액자 안에 3D 화면
             var card = UI.Img(parent, Studio, true, 2.5f);
@@ -276,6 +307,15 @@ namespace KeycapIdle
                 kindMeshes[k] = MakeCapMesh(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9], true);
             cap.GetComponent<MeshFilter>().sharedMesh = kindMeshes[k];
             cap.localScale = Vector3.one * s[10];
+            float half = s[0] * s[10] / 2f; // 주인공 키캡 반 너비 (스페이스바는 넓어서 옆 키를 밀어냄)
+            foreach (var nb in heroRow)
+            {
+                int c = Mathf.RoundToInt(nb.localPosition.x / 1.06f);
+                if (c == 0) continue;
+                float x = Mathf.Sign(c) * (Mathf.Max(1.06f, half + 0.56f) + (Mathf.Abs(c) - 1) * 1.06f);
+                nb.localPosition = new Vector3(x, CapRestY, 0f);
+                nb.gameObject.SetActive(Mathf.Abs(x) < 3.4f);
+            }
         }
 
         /// <summary>스위치 종류에 따라 십자 축 색이 바뀜 (적축/갈축/청축).</summary>
@@ -312,7 +352,7 @@ namespace KeycapIdle
             float wob = ps.WobFreq > 0 ? Mathf.Exp(-wobT * ps.WobDecay) * Mathf.Sin(wobT * ps.WobFreq * 2 * Mathf.PI) : 0;
             float sq = ps.Squash * (press + 0.6f * wob);
             float baseScale = CapKinds.Shapes[kind][10];
-            cap.localScale = new Vector3(baseScale * (1 + sq * 0.6f), baseScale * (1 - sq), baseScale * (1 + sq * 0.6f));
+            cap.localScale = new Vector3(baseScale * (1 + sq * 0.35f), baseScale * (1 - sq), baseScale * (1 + sq * 0.35f));
 
             var pos = new Vector3(0, CapRestY - ps.Depth * press, 0);
             if (shake > 0) pos += new Vector3(Random.Range(-shake, shake), Random.Range(0, shake * 0.5f), Random.Range(-shake, shake));
@@ -320,11 +360,16 @@ namespace KeycapIdle
             cap.localPosition = pos;
             stem.localPosition = new Vector3(0, 0.28f - ps.Depth * press, 0);
 
-            float yaw = Mathf.Sin(Time.time * 0.8f) * 4f;
+            float yaw = Mathf.Sin(Time.time * 0.8f) * 2.5f;
             if (spinT > 0)
             {
+                // 키보드에서 쏙 뽑혀 올라와 한 바퀴 돌고 다시 끼워져요 (옆 키캡과 부딪히지 않게)
                 float k = 1f - spinT / SpinTime;
-                yaw += 360f * (1f - (1f - k) * (1f - k));
+                float up = Mathf.SmoothStep(0, 1, k / 0.22f) * (1f - Mathf.SmoothStep(0, 1, (k - 0.78f) / 0.22f));
+                pos.y += up * 0.72f;
+                cap.localPosition = pos;
+                float sk = Mathf.Clamp01((k - 0.18f) / 0.64f);
+                yaw += 360f * (1f - (1f - sk) * (1f - sk));
             }
             float tilt = ps.Tilt * press; // 타자기: 앞으로 '탁' / 스페이스바: 옆으로 덜컹
             cap.localRotation = ps.Tilt < 0 ? Quaternion.Euler(0, yaw, tilt) : Quaternion.Euler(tilt, yaw, 0);
@@ -466,9 +511,16 @@ namespace KeycapIdle
             // 옆면 링: 아래 → 약간 볼록한 허리 → 필렛(5단) → 윗면 테두리
             var rings = new List<Vector3[]>();
             rings.Add(Outline(bw, bd, br, 0f, 0f, seg));
-            float waistY = (height - fillet) * 0.55f;
-            float waistK = waistY / height;
-            rings.Add(Outline(Mathf.Lerp(bw, tw, waistK) + 0.012f, Mathf.Lerp(bd, td, waistK) + 0.012f, Mathf.Lerp(br, tr, waistK), waistY, topZ * waistK, seg));
+            // 옆면: 진짜 키캡처럼 곧게 좁아지다 살짝 오목 (예전엔 허리가 볼록해서 장난감 같았음)
+            float wallTop = height - fillet;
+            for (int j = 1; j <= 5; j++)
+            {
+                float k = j / 6f;
+                float y = wallTop * k;
+                float kk = y / height;
+                float cave = -0.01f * Mathf.Sin(k * Mathf.PI); // 아주 살짝 오목
+                rings.Add(Outline(Mathf.Lerp(bw, tw, kk) + cave, Mathf.Lerp(bd, td, kk) + cave, Mathf.Lerp(br, tr, kk), y, topZ * kk, seg));
+            }
             const int F = 7;
             for (int j = 0; j <= F; j++)
             {
