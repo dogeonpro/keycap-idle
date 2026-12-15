@@ -435,7 +435,7 @@ namespace KeycapIdle
                     {
                         data.level = 0;
                         BigResult("파괴...", Palette.Pink);
-                        Toast($"+{from} 키캡이 부서졌어요...\n새 플라스틱 키캡으로 다시 도전!", 3f);
+                        offerRepair = true; // 바로 수리 키트를 사서 고칠 수 있게
                     }
                     break;
             }
@@ -446,6 +446,65 @@ namespace KeycapIdle
             yield return new WaitForSeconds(0.25f);
             enhancing = false;
             RefreshHud();
+            if (offerRepair) { offerRepair = false; yield return new WaitForSeconds(0.6f); OfferRepair(from); }
+        }
+
+        bool offerRepair;
+
+        /// <summary>수리 키트 없이 부서졌을 때: 그 자리에서 수리 키트를 사서(TP 또는 광고) 바로 고쳐요.</summary>
+        void OfferRepair(int lostLevel)
+        {
+            if (lostLevel < KeycapData.BreakFromLevel || data.level != 0) return;
+            int kindAtBreak = data.capKind;
+            int fixedLevel = Mathf.Max(0, lostLevel - KeycapData.RepairDrop(lostLevel));
+            double cost = KeycapData.RepairCost(lostLevel);
+            var win = OpenPanel("키캡이 부서졌어요...", 900, false);
+
+            var ic = IconImage(win, "repair");
+            UI.Place(ic.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -115), new Vector2(170, 170));
+            var msg = UI.Label(win, $"수리 키트로 고치면\n<color=#FF8A8A>+{lostLevel}</color> → <color=#FFE066>+{fixedLevel}</color>으로 돌아와요!\n<size=30><color=#B8BEE8>안 고치면 +0부터 다시 시작해요</color></size>", 42, Color.white);
+            UI.Place(msg.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -300), new Vector2(880, 220));
+
+            void Fix(string how)
+            {
+                ClosePanel();
+                if (data.level != 0 || data.capKind != kindAtBreak) return; // 그 사이 바뀌었으면 취소
+                data.level = fixedLevel;
+                Play(successClip);
+                Haptics.Success();
+                if (cap3d != null) cap3d.Spin();
+                BigResult("수리 완료!", KeycapTier.Hex("#FF8A8A"));
+                Toast($"{how} 수리 키트로 고쳤어요!\n+{lostLevel} → +{fixedLevel}", 3f);
+                RefreshKeycap(); RefreshHud(); Save();
+            }
+
+            bool canPay = data.points >= cost;
+            var buy = UI.Btn(win, $"TP로 고치기\n<size=30>{NumberFormat.Fmt(cost)} TP</size>", canPay ? KeycapTier.Hex("#D8404E") : Palette.Disabled, 40, () =>
+            {
+                if (!Spend(cost)) return;
+                Fix("TP로 산");
+            });
+            UI.Place(buy.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-215, 230), new Vector2(400, 150));
+
+            int left = AdToolLeft(3);
+            UIButton ad;
+            if (left > 0)
+                ad = UI.Btn(win, AdText($"광고 보고 고치기\n<size=28>오늘 {left}번 남음</size>"), Palette.Orange, 40, () =>
+                    AdService.ShowRewarded(this, panelLayer, () => { AdToolLeft(3); data.adToolUses[3]++; Fix(AdService.Pass ? "패스로 받은" : "광고로 받은"); }));
+            else
+                ad = UI.Btn(win, "광고\n<size=28>내일 또!</size>", Palette.Disabled, 40, () =>
+                {
+                    Play(errorClip);
+                    Toast("오늘 광고로 받을 수 있는 수리 키트를 다 썼어요!\nTP로는 고칠 수 있어요", 3f);
+                });
+            UI.Place(ad.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(215, 230), new Vector2(400, 150));
+
+            var no = UI.Btn(win, "그냥 +0부터 다시", KeycapTier.Hex("#3A3F66"), 34, () =>
+            {
+                ClosePanel();
+                Toast($"+{lostLevel} 키캡이 부서졌어요...\n새 플라스틱 키캡으로 다시 도전!", 3f);
+            });
+            UI.Place(no.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 60), new Vector2(460, 110));
         }
 
         /// <summary>+20부터 이름이 반짝반짝, +30은 무지개색.</summary>
