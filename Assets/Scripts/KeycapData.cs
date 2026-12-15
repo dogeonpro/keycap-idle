@@ -210,7 +210,7 @@ namespace KeycapIdle
 
         // ── 강화 도구 (상점) ──
         /// <summary>광고(또는 광고 패스)로 하루에 받을 수 있는 횟수: 윤활유, 보호 테이프, 장인의 망치, 수리 키트, 오버클럭 칩. TP로 사는 건 제한 없어요.</summary>
-        public static readonly int[] ToolAdLimit = { 5, 3, 2, 2, 3 };
+        public static readonly int[] ToolAdLimit = { 10, 3, 2, 2, 3 };
         public static readonly string[] ToolNames = { "윤활유", "보호 테이프", "장인의 망치", "수리 키트", "오버클럭 칩" };
         public const float HammerGauge = 25f;       // 장인의 망치: 장인 게이지 +25% (2026-12-15: 50% → 25%)
         public static double HammerCost(int level) => Math.Ceiling(EnhanceCost(level) * 2);
