@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -314,6 +315,23 @@ namespace KeycapIdle
 
     public partial class KeycapGame
     {
+        Text panelTitle;
+
+        /// <summary>창 제목 자리에 탭 2개 (같은 메뉴 안의 창끼리 오가기).</summary>
+        void HeaderTabs(RectTransform win, string[] names, int current, params Action[] open)
+        {
+            if (panelTitle != null) panelTitle.enabled = false;
+            float w = 420;
+            for (int i = 0; i < names.Length; i++)
+            {
+                int t = i;
+                bool on = i == current;
+                var b = UI.Btn(win, names[i], on ? Palette.Orange : KeycapTier.Hex("#3A3F66"), on ? 46 : 40, () => { if (t != current) { Play(coinClip); open[t](); } });
+                UI.Place(b.Image.rectTransform, new Vector2(0.5f, 1), new Vector2((i - (names.Length - 1) / 2f) * (w + 16), -22), new Vector2(w, 86));
+                if (!on) b.Label.color = KeycapTier.Hex("#B8BEE8");
+            }
+        }
+
         static void Ring(Graphic g, Color c, float d)
         {
             var o = g.gameObject.AddComponent<Outline>(); o.effectColor = c; o.effectDistance = new Vector2(d, -d);
@@ -324,7 +342,9 @@ namespace KeycapIdle
         void OpenFriends()
         {
             if (challenge != null) return;
-            var win = OpenPanel("키캡 친구", 1520, true, OpenKeycapTree);
+            data.friendsSeen = true;
+            var win = OpenPanel("키캡 친구", 1520);
+            HeaderTabs(win, new[] { "오라", "키캡 친구" }, 1, OpenAuras, OpenFriends);
             var sub = UI.Label(win, "키캡 위에 올라가는 친구예요. <color=#FFE066>꾸미기만 해요</color> (확률은 그대로)", 30, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
             UI.Place(sub.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -122), new Vector2(880, 50));
             UI.BestFit(sub, 18);

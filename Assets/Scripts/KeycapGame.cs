@@ -490,9 +490,14 @@ namespace KeycapIdle
                 RefreshKeycap(); RefreshHud(); Save();
             }
 
-            // 수리 키트는 광고(또는 광고 패스)로만, 횟수 제한 없이
-            var ad = UI.Btn(win, AdText("광고 보고 고치기"), Palette.Orange, 46, () =>
-                AdService.ShowRewarded(this, panelLayer, () => Fix(AdService.Pass ? "패스로 받은" : "광고로 받은")));
+            // 수리 키트는 광고(또는 광고 패스)로만, 하루 3번까지 (상점과 같이 세요)
+            int left = AdToolLeft(3);
+            UIButton ad;
+            if (left > 0)
+                ad = UI.Btn(win, AdText($"광고 보고 고치기\n<size=30>오늘 남은 {left}번</size>"), Palette.Orange, 46, () =>
+                    AdService.ShowRewarded(this, panelLayer, () => { AdToolLeft(3); data.adToolUses[3]++; Fix(AdService.Pass ? "패스로 받은" : "광고로 받은"); }));
+            else
+                ad = UI.Btn(win, "오늘은 3번 다 고쳤어요\n<size=30>내일 또 고칠 수 있어요</size>", Palette.Disabled, 40, () => { Play(errorClip); Toast("수리 키트는 하루 3번까지만 받을 수 있어요!\n오늘의 미션을 다 깨도 받아요", 3f); });
             UI.Place(ad.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 220), new Vector2(620, 150));
 
             var no = UI.Btn(win, "그냥 +0부터 다시", KeycapTier.Hex("#3A3F66"), 34, () =>
@@ -931,7 +936,7 @@ namespace KeycapIdle
                 : lowLevel ? $"<color=#FF8A8A>{from}</color>부터 살 수 있어요" : $"부서져도 +0 대신 <color=#FF8A8A>{KeycapData.RepairDrop(lv)}단계</color>만\n<size=26>높을수록 더 내려가요 (최대 3단계)</size>");
             StoreButtons(r, data.repairKit || max, KeycapData.RepairCost(lv), KeycapTier.Hex("#D8404E"),
                 () => GetRepair($"수리 키트를 챙겼어요!\n지금 부서지면 {KeycapData.RepairDrop(data.level)}단계만 내려가요"), () => GetRepair($"수리 키트 획득!\n지금 부서지면 {KeycapData.RepairDrop(data.level)}단계만 내려가요"),
-                lowLevel ? from + "부터" : null, $"수리 키트는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요", adOnly: true);
+                lowLevel ? from + "부터" : null, $"수리 키트는 {from}부터 살 수 있어요!\n그 전에는 실패해도 부서지지 않아요", tool: 3, adOnly: true);
 
             // 5. 오버클럭 칩: 10분 동안 자동 타건기 2배
             bool oc = IsActive(data.overclockUntil);
@@ -995,10 +1000,21 @@ namespace KeycapIdle
                 UI.Place(done.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(335, 125));
                 return;
             }
-            if (adOnly) // 광고로만, 횟수 제한 없이
+            if (adOnly) // 광고로만, 하루 정해진 횟수까지
             {
-                var adOnlyBtn = UI.Btn(row, AdText("광고 보고 받기\n<size=26>몇 번이든 무료</size>"), Palette.Orange, 30, () =>
-                    AdService.ShowRewarded(this, panelLayer, () => onAd()));
+                int leftA = tool >= 0 ? AdToolLeft(tool) : 1;
+                if (leftA <= 0)
+                {
+                    var noneA = UI.Btn(row, "오늘은 다 받았어요\n<size=26>내일 또 받을 수 있어요</size>", Palette.Disabled, 28, () =>
+                    {
+                        Play(errorClip);
+                        Toast($"{KeycapData.ToolNames[tool]}는 하루 {KeycapData.ToolAdLimit[tool]}번까지만 받을 수 있어요!\n내일 또 받아요 (오늘의 미션을 다 깨도 받아요)", 3f);
+                    });
+                    UI.Place(noneA.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(335, 125));
+                    return;
+                }
+                var adOnlyBtn = UI.Btn(row, AdText($"광고 보고 받기\n<size=26>오늘 남은 {leftA}번</size>"), Palette.Orange, 30, () =>
+                    AdService.ShowRewarded(this, panelLayer, () => { if (tool >= 0) { AdToolLeft(tool); data.adToolUses[tool]++; } onAd(); }));
                 UI.Place(adOnlyBtn.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(335, 125));
                 return;
             }
@@ -2026,16 +2042,17 @@ namespace KeycapIdle
             var rim = UI.Img(dock, KeycapTier.Hex("#3A3F75"), false).rectTransform;
             UI.Place(rim, new Vector2(0.5f, 1), new Vector2(0, 0), new Vector2(1040, 3));
 
-            string[] labels = { "상점", "타건기", "오라", "스위치", "키캡", "챌린지" };
-            string[] icons = { "nav_shop", "nav_auto", "nav_aura", "nav_switch", "nav_keycap", "nav_challenge" };
-            Color[] colors = { KeycapTier.Hex("#E0A526"), Palette.Blue, KeycapTier.Hex("#C04FD8"), Palette.Purple, Palette.Pink, Palette.Green };
-            UnityEngine.Events.UnityAction[] actions = { OpenStore, OpenShop, OpenAuras, OpenSwitches, OpenKeycapTree, OpenChallenge };
+            // 상점 · 장비(자동 타건기 + 스위치) · 꾸미기(오라 + 키캡 친구) · 키캡 · 챌린지
+            string[] labels = { "상점", "장비", "꾸미기", "키캡", "챌린지" };
+            string[] icons = { "nav_shop", "nav_auto", "nav_aura", "nav_keycap", "nav_challenge" };
+            Color[] colors = { KeycapTier.Hex("#E0A526"), Palette.Blue, KeycapTier.Hex("#C04FD8"), Palette.Pink, Palette.Green };
+            UnityEngine.Events.UnityAction[] actions = { OpenStore, OpenShop, OpenAuras, OpenKeycapTree, OpenChallenge };
             navBadge = new Image[labels.Length];
             navBadgeText = new Text[labels.Length];
             for (int i = 0; i < labels.Length; i++)
             {
                 var b = UI.Btn(root, labels[i], Color.Lerp(colors[i], Palette.Plate, 0.45f), 28, actions[i]);
-                UI.Place(b.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-430f + i * 172f, 22), new Vector2(162, 158));
+                UI.Place(b.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-416f + i * 208f, 22), new Vector2(194, 158));
                 var lt = b.Label.rectTransform;
                 lt.anchorMin = new Vector2(0, 0); lt.anchorMax = new Vector2(1, 0); lt.pivot = new Vector2(0.5f, 0);
                 lt.sizeDelta = new Vector2(-12, 40); lt.anchoredPosition = new Vector2(0, 12);
@@ -2055,7 +2072,7 @@ namespace KeycapIdle
                 if (i == labels.Length - 1) challengeBtn = b;
                 if (i == 2) auraBtn = b;
                 if (i == 1) autoBtn = b;
-                if (i == 4) keycapBtn = b;
+                if (i == 3) keycapBtn = b;
             }
         }
 
@@ -2211,10 +2228,11 @@ namespace KeycapIdle
 
             ResetChallengeDay();
             int left = ChallengeLeft;
-            SetNavBadge(5, left > 0 ? $"{left}번" : !data.challengeAdUsed ? "광고" : null, left > 0 ? Palette.Green : Palette.Orange);
+            SetNavBadge(4, left > 0 ? $"{left}번" : !data.challengeAdUsed ? "광고" : null, left > 0 ? Palette.Green : Palette.Orange);
             challengeBtn.Image.color = left > 0 || !data.challengeAdUsed ? Color.Lerp(Palette.Green, Palette.Plate, 0.45f) : Palette.Disabled;
-            SetNavBadge(2, auraNew ? "NEW" : null);
-            SetNavBadge(4, keycapNew ? "NEW" : null);
+            bool friendHint = !data.friendsSeen && data.points >= Friends.Price[0];
+            SetNavBadge(2, auraNew ? "NEW" : friendHint ? "친구!" : null, friendHint && !auraNew ? KeycapTier.Hex("#E07A3C") : (Color?)null);
+            SetNavBadge(3, keycapNew ? "NEW" : null);
 
         }
 
@@ -2337,6 +2355,7 @@ namespace KeycapIdle
             head.GetComponent<Image>().raycastTarget = false;
 
             var t = UI.Label(win, title, 56, Color.white);
+            panelTitle = t;
             UI.Place(t.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -25), new Vector2(860, 80));
             UI.BestFit(t, 30);
             var ts = t.gameObject.AddComponent<Shadow>(); ts.effectColor = new Color(0, 0, 0, 0.5f); ts.effectDistance = new Vector2(0, -4);
@@ -2391,6 +2410,7 @@ namespace KeycapIdle
         void OpenShop()
         {
             var win = OpenPanel("자동 타건기", 620);
+            HeaderTabs(win, new[] { "자동 타건기", "스위치" }, 0, OpenShop, OpenSwitches);
             double auraAuto = Auras.AutoMult(data) * Auras.AllMult(data) * CapKinds.AutoMult(data) * CapKinds.AllMult(data); // 오라·키캡 보너스 포함해서 보여줘요
             bool max = data.autoLevel >= KeycapData.MaxAutoLevel;
             string desc = max ? "최고 레벨이에요!"
@@ -2414,6 +2434,7 @@ namespace KeycapIdle
         void OpenSwitches()
         {
             var win = OpenPanel("스위치 (타건 소리)", 1000);
+            HeaderTabs(win, new[] { "자동 타건기", "스위치" }, 1, OpenShop, OpenSwitches);
             for (int i = 0; i < 3; i++)
             {
                 int type = i;
@@ -2547,12 +2568,10 @@ namespace KeycapIdle
 
             int mastered = CapKinds.MasteredCount(data);
             var info = UI.Label(win, $"마스터 {mastered} / {CapKinds.TreeCount}  ·  모든 TP +{Mathf.RoundToInt(CapKinds.MasterBonus * 100 * mastered)}%", 34, Palette.Yellow, TextAnchor.MiddleLeft);
-            UI.Place(info.rectTransform, new Vector2(0, 1), new Vector2(45, -112), new Vector2(480, 60));
+            UI.Place(info.rectTransform, new Vector2(0, 1), new Vector2(45, -112), new Vector2(600, 60));
             UI.BestFit(info, 20);
             var book = UI.Btn(win, "단계 도감", Palette.Purple, 30, OpenCollection);
             UI.Place(book.Image.rectTransform, new Vector2(1, 1), new Vector2(-40, -112), new Vector2(220, 64));
-            var fr = UI.Btn(win, "키캡 친구", KeycapTier.Hex("#E07A3C"), 30, OpenFriends);
-            UI.Place(fr.Image.rectTransform, new Vector2(1, 1), new Vector2(-275, -112), new Vector2(220, 64));
 
             // 트리 (위 → 아래). 칸 크기 190 x 210
             Vector2[] pos =
@@ -2865,7 +2884,7 @@ namespace KeycapIdle
                     break;
                 case 5:
                     if (owned >= 2)
-                    { target = auraBtn.Image.rectTransform; msg = "새 오라를 얻었어요!\n<color=#FFE066>오라</color> 버튼에서 모으고 키울 수 있어요"; }
+                    { target = auraBtn.Image.rectTransform; msg = "새 오라를 얻었어요!\n<color=#FFE066>꾸미기</color> 버튼에서 모으고 키울 수 있어요"; }
                     break;
             }
 
@@ -2935,6 +2954,7 @@ namespace KeycapIdle
             if (data.tutorialStep == 5) SetTutorialStep(TutorialDone);
             auraSel = Mathf.Clamp(auraSel, 0, Auras.Count - 1);
             var win = OpenPanel("오라", 1430);
+            HeaderTabs(win, new[] { "오라", "키캡 친구" }, 0, OpenAuras, OpenFriends);
 
             int owned = 0;
             foreach (int l in data.auraLevel) if (l > 0) owned++;

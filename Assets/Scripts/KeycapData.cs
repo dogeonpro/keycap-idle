@@ -209,7 +209,7 @@ namespace KeycapIdle
 
         // ── 강화 도구 (상점) ──
         /// <summary>광고(또는 광고 패스)로 하루에 받을 수 있는 횟수: 윤활유, 보호 테이프, 장인의 망치, 수리 키트, 오버클럭 칩. TP로 사는 건 제한 없어요.</summary>
-        public static readonly int[] ToolAdLimit = { 10, 3, 2, 2, 3 };
+        public static readonly int[] ToolAdLimit = { 10, 3, 2, 3, 3 }; // 수리 키트는 하루 3번
         public static readonly string[] ToolNames = { "윤활유", "보호 테이프", "장인의 망치", "수리 키트", "오버클럭 칩" };
         // 장인의 망치 = 미니게임 "불 온도 맞추기" 교환권 (2026-12-16부터, 예전엔 장인 게이지 +50% → +25%)
         public const int HammerFromLevel = 15;      // +15부터 쓸 수 있어요
@@ -321,6 +321,7 @@ namespace KeycapIdle
         public int[] friendLv;       // 0 없음, 1 가짐, 2 색 바꾸기 열림
         public int[] friendColor;    // 고른 색 (0~2)
         public int friendOn = -1;    // 키캡 위에 올린 친구 (-1 = 없음)
+        public bool friendsSeen;     // 친구 창을 열어 봤는지 (안 열어 봤으면 꾸미기 버튼에 알림)
 
         // 오늘의 미션 (3개, 밤 12시에 새로)
         public int missionDay;
