@@ -317,6 +317,11 @@ namespace KeycapIdle
         public int adToolDay;        // 광고로 도구를 받은 날
         public int[] adToolUses;     // 그날 광고(패스)로 받은 횟수: 윤활유, 보호 테이프, 장인의 망치, 수리 키트, 오버클럭 칩
 
+        // 키캡 친구 (꾸미기만, TP로 사요)
+        public int[] friendLv;       // 0 없음, 1 가짐, 2 색 바꾸기 열림
+        public int[] friendColor;    // 고른 색 (0~2)
+        public int friendOn = -1;    // 키캡 위에 올린 친구 (-1 = 없음)
+
         // 오늘의 미션 (3개, 밤 12시에 새로)
         public int missionDay;
         public int[] missionKind;    // MissionKind (-1 = 아직 안 정함)
@@ -347,6 +352,10 @@ namespace KeycapIdle
             sfxVolume = Mathf.Clamp(sfxVolume, 0, 100);
             musicVolume = Mathf.Clamp(musicVolume, 0, 100);
             if (adToolUses == null || adToolUses.Length != KeycapData.ToolAdLimit.Length) adToolUses = new int[KeycapData.ToolAdLimit.Length];
+            friendLv = Resize(friendLv, Friends.Count);
+            friendColor = Resize(friendColor, Friends.Count);
+            for (int f = 0; f < Friends.Count; f++) { friendLv[f] = Mathf.Clamp(friendLv[f], 0, 2); friendColor[f] = Mathf.Clamp(friendColor[f], 0, friendLv[f] >= 2 ? 2 : 0); }
+            if (friendOn < -1 || friendOn >= Friends.Count || (friendOn >= 0 && friendLv[friendOn] == 0)) friendOn = -1;
             if (missionKind == null || missionKind.Length != Missions.Count)
             {
                 missionKind = new int[Missions.Count]; missionGoal = new int[Missions.Count];

@@ -408,7 +408,7 @@ namespace KeycapIdle
                     Play(successClip);
                     Haptics.Success();
                     Punch(-0.18f);
-                    if (cap3d != null) cap3d.Spin();
+                    if (cap3d != null) { cap3d.Spin(); cap3d.FriendCheer(); }
                     BigResult(guaranteed ? "장인의 손길!" : "강화 성공!", guaranteed ? Palette.Yellow : Palette.Green);
                     if (guaranteed) Toast("장인 게이지가 가득 차서 무조건 성공!");
                     Sparkles();
@@ -418,6 +418,7 @@ namespace KeycapIdle
                     data.gauge = Mathf.Min(100f, data.gauge + KeycapData.GaugeFillPerFail(from) * Auras.GaugeMult(data) * CapKinds.GaugeMult(data));
                     Play(errorClip);
                     Haptics.Fail();
+                    if (cap3d != null) cap3d.FriendSad();
                     if (shieldUsed)
                     {
                         BigResult("보호 테이프 발동!", Palette.Purple);
@@ -428,6 +429,7 @@ namespace KeycapIdle
                     break;
                 case EnhanceResult.Break:
                     Play(crashClip);
+                    if (cap3d != null) cap3d.FriendSad();
                     Haptics.Break();
                     data.breakCount++;
                     data.gauge = 0;
@@ -2096,6 +2098,7 @@ namespace KeycapIdle
                 cap3d.Set(data.level);
                 cap3d.SetSwitch((SwitchType)data.switchType);
                 cap3d.SetAura(data.auraShown, data.auraShown >= 0 ? data.auraLevel[data.auraShown] : 0);
+                cap3d.SetFriend(data.friendOn, data.friendOn >= 0 ? data.friendColor[data.friendOn] : 0);
             }
             else keycap.Set(data.level);
             nameText.text = data.capKind == 0 ? KeycapData.FullName(data.level)
@@ -2544,9 +2547,12 @@ namespace KeycapIdle
 
             int mastered = CapKinds.MasteredCount(data);
             var info = UI.Label(win, $"마스터 {mastered} / {CapKinds.TreeCount}  ·  모든 TP +{Mathf.RoundToInt(CapKinds.MasterBonus * 100 * mastered)}%", 34, Palette.Yellow, TextAnchor.MiddleLeft);
-            UI.Place(info.rectTransform, new Vector2(0, 1), new Vector2(45, -112), new Vector2(600, 60));
+            UI.Place(info.rectTransform, new Vector2(0, 1), new Vector2(45, -112), new Vector2(480, 60));
+            UI.BestFit(info, 20);
             var book = UI.Btn(win, "단계 도감", Palette.Purple, 30, OpenCollection);
             UI.Place(book.Image.rectTransform, new Vector2(1, 1), new Vector2(-40, -112), new Vector2(220, 64));
+            var fr = UI.Btn(win, "키캡 친구", KeycapTier.Hex("#E07A3C"), 30, OpenFriends);
+            UI.Place(fr.Image.rectTransform, new Vector2(1, 1), new Vector2(-275, -112), new Vector2(220, 64));
 
             // 트리 (위 → 아래). 칸 크기 190 x 210
             Vector2[] pos =

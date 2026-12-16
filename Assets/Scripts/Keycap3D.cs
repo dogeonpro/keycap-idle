@@ -13,7 +13,7 @@ namespace KeycapIdle
     /// 모양·조명·재질을 전부 코드로 만들고, 전용 카메라로 찍은 화면을 UI(RawImage)에 보여 줍니다.
     /// Blender 등에서 만든 진짜 모델(.fbx)을 쓰고 싶으면 MakeCapMesh 대신 그 메시를 넣으면 됩니다.
     /// </summary>
-    public class Keycap3D : MonoBehaviour
+    public partial class Keycap3D : MonoBehaviour
     {
         const int Layer = 31;          // 3D 키캡 전용 레이어
         const int LegendLayer = 30;    // 윗면 글자 텍스처를 만드는 전용 레이어
@@ -285,7 +285,9 @@ namespace KeycapIdle
         /// </summary>
         public Texture2D Snapshot(int snapKind, int level, int px = 256)
         {
+            bool showF = snapWithFriend && friendRoot != null;
             long key = ((long)snapKind << 32) | ((long)level << 12) | (uint)px;
+            if (showF) key ^= ((long)(friendId * 4 + friendColor + 1)) << 48;
             if (snaps.TryGetValue(key, out var have) && have != null) return have;
 
             int oldKind = kind, oldLevel = curLevel;
@@ -299,6 +301,11 @@ namespace KeycapIdle
             SetKind(snapKind);
             Set(level);
             if (fx != null) fx.gameObject.SetActive(false);
+            if (friendRoot != null)
+            {
+                friendRoot.gameObject.SetActive(showF);
+                friendRoot.localPosition = FriendBase; friendRoot.localRotation = Quaternion.identity; friendRoot.localScale = Vector3.one;
+            }
             float sc = CapKinds.Shapes[snapKind][10];
             cap.localPosition = new Vector3(0, CapRestY, 0);
             cap.localRotation = Quaternion.Euler(0, -14f, 0);
@@ -308,7 +315,8 @@ namespace KeycapIdle
             mat.SetColor("_EmissionColor", baseColor * glow * 0.85f);
 
             float far = Mathf.Max(1f, CapKinds.Shapes[snapKind][0] * sc * 0.85f); // 넓은 키캡은 조금 멀리서
-            var target = rig.position + new Vector3(0, 0.5f, 0.05f);
+            if (showF) far *= 0.92f;
+            var target = rig.position + new Vector3(0, showF ? 0.78f : 0.5f, 0.05f);
             cam.transform.position = target + new Vector3(0, 1.25f, -2.45f) * far;
             cam.transform.LookAt(target);
             if (dof != null) dof.focus = Vector3.Distance(cam.transform.position, target);
@@ -329,6 +337,7 @@ namespace KeycapIdle
             cam.transform.localPosition = oldPos; cam.transform.localRotation = oldRot;
             if (dof != null) dof.focus = oldFocus;
             if (fx != null) fx.gameObject.SetActive(fxOn);
+            if (friendRoot != null) friendRoot.gameObject.SetActive(true);
             cap.localPosition = oldCapPos; cap.localRotation = oldCapRot; cap.localScale = oldCapScale;
             stem.localPosition = oldStem;
             SetKind(oldKind);
@@ -492,6 +501,7 @@ namespace KeycapIdle
             float pulse = 0.75f + 0.25f * Mathf.Sin(t * 3f);
             float flash = ps.Flash * (flashT / 0.18f); // 게이밍·유리 등: 누르면 빛이 번쩍
             m.SetColor("_EmissionColor", col * (glow * pulse + flash * (0.25f + glow)) + Color.white * (charge * 0.55f));
+            UpdateFriend(dt);
         }
 
         // ───────────────────────── 윗면 글자 ─────────────────────────
