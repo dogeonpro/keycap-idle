@@ -28,8 +28,11 @@ namespace KeycapIdle
                 case MissionKind.Gold: return KeycapData.Medal(d.challengeBest) >= 2; // 은메달을 받아 본 뒤
                 case MissionKind.HammerGood:
                 case MissionKind.HammerPerfect:
-                case MissionKind.Danger: return d.level >= KeycapData.BreakFromLevel;
-                case MissionKind.AutoUp: return d.autoLevel >= 1 && d.autoLevel < KeycapData.MaxAutoLevel;
+                case MissionKind.Danger: return d.level >= KeycapData.BreakFromLevel && d.level < KeycapData.MaxLevel;
+                case MissionKind.Reach: return d.level < KeycapData.MaxLevel;
+                case MissionKind.AutoUp: // 쉬움 미션이니까, 자동 수입 30분 안에 살 수 있을 때만
+                    return d.autoLevel >= 1 && d.autoLevel < KeycapData.MaxAutoLevel
+                        && KeycapData.AutoCost(d.autoLevel) <= KeycapData.AutoIncome(d.autoLevel) * 1800;
                 case MissionKind.Sell: return d.bestLevel >= 10;
                 default: return true;
             }
@@ -77,6 +80,7 @@ namespace KeycapIdle
                 if (k < 0) k = (int)MissionKind.Enhance;
                 d.missionKind[i] = k;
                 d.missionGoal[i] = GoalFor((MissionKind)k, d);
+                if (k == (int)MissionKind.Reach) d.missionProg[i] = Math.Min(d.level, d.missionGoal[i]);
             }
         }
 
@@ -101,7 +105,19 @@ namespace KeycapIdle
         void EnsureMissions()
         {
             if (data == null) return;
-            if (data.missionDay != Today || data.missionKind[0] < 0) Missions.Generate(data, Today);
+            if (Today == data.missionDay && data.missionKind[0] >= 0) return;
+            // 어제 깨 놓고 안 받은 보상은 사라지지 않게 대신 받아 줘요
+            string got = "";
+            if (data.missionKind[0] >= 0)
+            {
+                bool all = MissionAllDone;
+                for (int i = 0; i < Missions.Count; i++)
+                    if (data.missionState[i] == 1) { got += (got == "" ? "" : " · ") + GiveMissionReward(i); data.missionState[i] = 2; }
+                if (all && !data.missionBonus) got += (got == "" ? "" : " · ") + GiveMissionBonus();
+            }
+            Missions.Generate(data, Today);
+            if (got != "") Toast($"지난 미션 보상을 받았어요!\n{got}", 3.5f);
+            Save();
         }
 
         bool MissionClaimable
@@ -130,7 +146,7 @@ namespace KeycapIdle
         /// <summary>미션 진행 (게임 곳곳에서 불러요).</summary>
         void MissionAdd(MissionKind k, int n = 1)
         {
-            if (data == null || data.missionDay != Today) return;
+            if (data == null || Today != data.missionDay) return;
             for (int i = 0; i < Missions.Count; i++)
             {
                 if (data.missionKind[i] != (int)k || data.missionState[i] != 0) continue;
@@ -139,10 +155,10 @@ namespace KeycapIdle
             }
         }
 
-        /// <summary>"오늘 +N 도착" 확인 (화면을 새로 그릴 때마다).</summary>
+        /// <summary>"오늘 +N 도착" 확인. 강화에 성공했을 때만 불러요 (높은 키캡으로 바꿔 끼기만 해서 깨지 않게).</summary>
         void MissionCheckLevel()
         {
-            if (data == null || data.missionDay != Today) return;
+            if (data == null || Today != data.missionDay) return;
             for (int i = 0; i < Missions.Count; i++)
             {
                 if (data.missionKind[i] != (int)MissionKind.Reach || data.missionState[i] != 0) continue;
@@ -176,6 +192,15 @@ namespace KeycapIdle
         {
             if (data.missionState[i] != 1) return;
             data.missionState[i] = 2;
+            string got = GiveMissionReward(i);
+            Play(coinClip);
+            Toast($"미션 보상: {got}");
+            Save(); RefreshHud();
+            OpenMissions();
+        }
+
+        string GiveMissionReward(int i)
+        {
             string got;
             if (i == 0) { double tp = MissionTP(0.5f, 50); data.points += tp; got = "+" + NumberFormat.Fmt(tp) + " TP"; }
             else if (i == 1)
@@ -188,19 +213,21 @@ namespace KeycapIdle
                 if (data.level >= KeycapData.HammerFromLevel) { data.hammerTickets++; got = "장인의 망치"; }
                 else { double tp = MissionTP(1.5f, 150); data.points += tp; got = "+" + NumberFormat.Fmt(tp) + " TP"; }
             }
-            Play(coinClip);
-            Toast($"미션 보상: {got}");
-            Save(); RefreshHud();
-            OpenMissions();
+            return got;
+        }
+
+        string GiveMissionBonus()
+        {
+            if (!data.repairKit) { data.repairKit = true; return "수리 키트"; }
+            data.hammerTickets++;
+            return "장인의 망치";
         }
 
         void ClaimMissionBonus()
         {
             if (!MissionAllDone || data.missionBonus) return;
             data.missionBonus = true;
-            string got;
-            if (!data.repairKit) { data.repairKit = true; got = "수리 키트"; }
-            else { data.hammerTickets++; got = "장인의 망치"; }
+            string got = GiveMissionBonus();
             Play(discoverClip);
             Toast($"<color=#FFE066>오늘의 미션 다 깼어요!</color>\n보너스: {got}", 3f);
             Save(); RefreshHud();
@@ -216,11 +243,10 @@ namespace KeycapIdle
             if (k < 0) { Play(errorClip); Toast("지금은 바꿀 미션이 없어요"); return; }
             data.missionKind[i] = k;
             data.missionGoal[i] = Missions.GoalFor((MissionKind)k, data);
-            data.missionProg[i] = 0;
+            data.missionProg[i] = k == (int)MissionKind.Reach ? Math.Min(data.level, data.missionGoal[i]) : 0;
             data.missionSwapUsed = true;
             Play(coinClip);
             Save();
-            MissionCheckLevel();
             OpenMissions();
         }
 
@@ -244,7 +270,6 @@ namespace KeycapIdle
         {
             if (challenge != null) return;
             EnsureMissions();
-            MissionCheckLevel();
             var win = OpenPanel("오늘의 미션", 1260);
             var sub = UI.Label(win, "밤 12시에 새 미션으로 바뀌어요  ·  하기 싫은 미션은 하루 1번 바꿀 수 있어요", 28, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
             UI.Place(sub.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -118), new Vector2(880, 46));

@@ -21,8 +21,15 @@ namespace KeycapIdle
         const float BoostSeconds = 60f;
         const int SellConfirmFromLevel = 5;
 
-        /// <summary>[테스트용] 왼쪽 위 "초기화" 버튼. 출시 전에 false로 바꾸거나 이 버튼 코드를 지우세요.</summary>
-        const bool ShowTestResetButton = true;
+        /// <summary>
+        /// [테스트용] 왼쪽 위 "초기화"·"+1억 TP" 버튼. PC에서만 보여요.
+        /// 안드로이드 앱에는 절대 안 나와요 (깜빡하고 출시하는 일이 없게 저절로 꺼져요).
+        /// </summary>
+#if UNITY_ANDROID || UNITY_IOS
+        static readonly bool ShowTestResetButton = false;
+#else
+        static readonly bool ShowTestResetButton = true;
+#endif
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
@@ -104,6 +111,7 @@ namespace KeycapIdle
         {
             CheckOffline();
             if (isNewGame && data.tutorialStep >= TutorialDone) Toast("키캡을 눌러서 TP를 모으고,\n강화해서 최고의 키캡을 만들어 보세요!", 4f);
+            if (data.offlinePending >= 1) offlineShow = true;
             if (pendingMsg != null) Toast(pendingMsg, 4f);
         }
 
@@ -129,16 +137,17 @@ namespace KeycapIdle
             }
 
             saveTimer += dt;
-            if (saveTimer >= 5f) { saveTimer = 0; Save(); }
+            if (saveTimer >= 5f) { saveTimer = 0; ClampTimers(); Save(); }
 
             hudTimer += dt;
-            if (hudTimer >= 0.1f) { hudTimer = 0; RefreshHud(); CheckAuraUnlocks(); CheckKeycapUnlocks(); EnsureMissions(); MissionCheckLevel(); }
+            if (hudTimer >= 0.1f) { hudTimer = 0; RefreshHud(); CheckAuraUnlocks(); CheckKeycapUnlocks(); EnsureMissions(); }
+            UpdatePendingPanels(dt);
             UpdatePointsText(dt);
             UpdateTutorial(dt);
             UpdateAutoEnhance(dt);
             RefreshAttendBtn();
             RefreshMissionBtn();
-            if (!attendAutoShown && AttendReady && openPanel == null && !enhancing && challenge == null
+            if (!attendAutoShown && !offlineShow && data.offerLevel <= 0 && AttendReady && openPanel == null && !enhancing && challenge == null
                 && data.tutorialStep >= 2 && Time.timeSinceLevelLoad > 1.5f)
             {
                 attendAutoShown = true; // 하루 처음 들어오면 한 번 저절로 열어 줘요
@@ -172,7 +181,7 @@ namespace KeycapIdle
         void OnApplicationPause(bool paused)
         {
             if (paused) Save();
-            else if (data != null && pointsText != null) CheckOffline();
+            else if (data != null && pointsText != null && !AdService.IsShowing) CheckOffline(); // 광고를 보고 돌아온 건 빼고
         }
 
         void OnApplicationQuit() => Save();
@@ -202,6 +211,7 @@ namespace KeycapIdle
                 isNewGame = true;
             }
             data.Normalize();
+            ClampTimers();
             if (!isNewGame && data.tutorialStep == 0 && data.totalTaps > 50) data.tutorialStep = TutorialDone; // 예전부터 하던 친구는 안내 건너뜀
         }
 
@@ -222,8 +232,29 @@ namespace KeycapIdle
 
             double elapsed = (now - last) / (double)TimeSpan.TicksPerSecond;
             if (elapsed < 60) return;
-            double earned = AutoRate(false) * Math.Min(elapsed, OfflineCapSeconds);
-            ShowOfflinePopup(earned);
+            data.offlinePending += AutoRate(false) * Math.Min(elapsed, OfflineCapSeconds); // 받기 전에 꺼도 안 사라져요
+            offlineShow = true;
+            Save();
+        }
+
+        bool offlineShow;        // "다녀오셨군요!" 창을 띄워야 함 (강화·챌린지·다른 창이 끝나면)
+        GameObject offlinePanel, offerPanel;
+        float offerWait;
+
+        /// <summary>미뤄 둔 창 띄우기: 부서진 키캡 고치기 → 다녀오셨군요. 다른 일을 하는 중이면 기다려요.</summary>
+        void UpdatePendingPanels(float dt)
+        {
+            if (enhancing || challenge != null || AdService.IsShowing) return;
+            if (data.offerLevel > 0)
+            {
+                if (openPanel != null && (openPanel == offerPanel || openPanel == offlinePanel)) return;
+                offerWait -= dt;
+                if (offerWait <= 0) OfferRepair(data.offerLevel);
+                return;
+            }
+            if (!offlineShow || openPanel != null) return;
+            offlineShow = false;
+            ShowOfflinePopup(data.offlinePending);
         }
 
         // ───────────────────────── 경제 ─────────────────────────
@@ -309,7 +340,7 @@ namespace KeycapIdle
 
         void OnEnhance()
         {
-            if (enhancing) return;
+            if (enhancing || data.offerLevel > 0) return; // 부서진 키캡을 고칠지 먼저 골라요
             if (data.level >= KeycapData.MaxLevel) { Fail("이미 최고 단계예요! 대단해요!"); return; }
             // 장인의 망치가 있으면: 강화하기 전에 불 온도 맞추기 먼저 (끝나면 바로 강화)
             if (!skipHammer && HammerUsable && data.points >= KeycapData.EnhanceCost(data.level)) { OpenForge(); return; }
@@ -336,7 +367,7 @@ namespace KeycapIdle
             enhancing = true;
             data.enhanceCount++;
             MissionAdd(MissionKind.Enhance);
-            if (data.lube) MissionAdd(MissionKind.Lube);
+            if (data.lube && data.gauge < 100f) MissionAdd(MissionKind.Lube);
             RefreshHud();
 
             // 두근두근 연출
@@ -390,9 +421,9 @@ namespace KeycapIdle
                     FloatText(keycapHolder.position, $"돌려받기 +{NumberFormat.Fmt(refund)} TP", Auras.ColorOf((int)AuraId.Shadow), 44);
                 }
             }
-            data.lube = false; // 윤활유는 결과와 상관없이 1번 쓰면 끝
+            if (!guaranteed) data.lube = false; // 윤활유는 결과와 상관없이 1번 쓰면 끝 (게이지로 무조건 성공할 땐 아껴 둬요)
             data.hammerBonus = 0; // 망치 보너스도 1번
-            if (data.shield && from >= KeycapData.BreakFromLevel)
+            if (data.shield && !guaranteed && from >= KeycapData.BreakFromLevel)
                 data.shield = false; // 위험 구간에서 강화하면 결과와 상관없이 보호 테이프 1회 소모
 
             switch (result)
@@ -400,6 +431,7 @@ namespace KeycapIdle
                 case EnhanceResult.Success:
                     data.level++;
                     MissionAdd(MissionKind.Success);
+                    MissionCheckLevel();
                     if (from >= KeycapData.BreakFromLevel) MissionAdd(MissionKind.Danger);
                     if (data.level >= KeycapData.AutoEnhanceMax) data.autoEnhanceReady = false;
                     data.failStreak = 0;
@@ -447,7 +479,9 @@ namespace KeycapIdle
                         data.level = 0;
                         data.autoEnhanceReady = true;
                         BigResult("파괴...", Palette.Pink);
-                        offerRepair = true; // 바로 수리 키트를 사서 고칠 수 있게
+                        data.offerLevel = from; // 바로 수리 키트로 고칠 수 있게 (고를 때까지 저장해 둬요)
+                        data.offerKind = data.capKind;
+                        offerWait = 0.6f;
                     }
                     break;
             }
@@ -458,18 +492,17 @@ namespace KeycapIdle
             yield return new WaitForSeconds(0.25f);
             enhancing = false;
             RefreshHud();
-            if (offerRepair) { offerRepair = false; yield return new WaitForSeconds(0.6f); OfferRepair(from); }
         }
-
-        bool offerRepair;
 
         /// <summary>수리 키트 없이 부서졌을 때: 그 자리에서 수리 키트를 사서(TP 또는 광고) 바로 고쳐요.</summary>
         void OfferRepair(int lostLevel)
         {
-            if (lostLevel < KeycapData.BreakFromLevel || data.level != 0) return;
+            if (lostLevel < KeycapData.BreakFromLevel || data.level != 0 || data.offerKind != data.capKind) { data.offerLevel = 0; return; }
             int kindAtBreak = data.capKind;
             int fixedLevel = Mathf.Max(0, lostLevel - KeycapData.RepairDrop(lostLevel));
             var win = OpenPanel("키캡이 부서졌어요...", 900, false);
+            offerPanel = openPanel;
+            panelLocked = true; // 창 밖이나 뒤로 가기를 잘못 눌러서 기회가 사라지지 않게
 
             var ic = IconImage(win, "repair");
             UI.Place(ic.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -115), new Vector2(170, 170));
@@ -479,7 +512,8 @@ namespace KeycapIdle
             void Fix(string how)
             {
                 ClosePanel();
-                if (data.level != 0 || data.capKind != kindAtBreak) return; // 그 사이 바뀌었으면 취소
+                data.offerLevel = 0;
+                if (data.level != 0 || data.capKind != kindAtBreak) { Save(); return; } // 그 사이 바뀌었으면 취소
                 data.level = fixedLevel;
                 data.autoEnhanceReady = false;
                 Play(successClip);
@@ -502,7 +536,9 @@ namespace KeycapIdle
 
             var no = UI.Btn(win, "그냥 +0부터 다시", KeycapTier.Hex("#3A3F66"), 34, () =>
             {
+                data.offerLevel = 0;
                 ClosePanel();
+                Save();
                 Toast($"+{lostLevel} 키캡이 부서졌어요...\n새 플라스틱 키캡으로 다시 도전!", 3f);
             });
             UI.Place(no.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 60), new Vector2(460, 110));
@@ -634,6 +670,8 @@ namespace KeycapIdle
             data.pendingResult = 0;
             if (data.level != from) { Save(); return; }
             data.lube = false;
+            data.shield = false;
+            data.hammerBonus = 0;
             data.gauge = 0;
             if (ok)
             {
@@ -641,6 +679,8 @@ namespace KeycapIdle
                 data.failStreak = 0;
                 data.capBest[data.capKind] = Math.Max(data.capBest[data.capKind], data.level);
                 pendingMsg = $"지난번 강화 결과는... 성공!\n+{from} → +{data.level}";
+                double bonus = RecordBonus(out _);
+                if (bonus > 0) pendingMsg += $"\n도감 보너스 +{NumberFormat.Fmt(bonus)} TP";
             }
             else
             {
@@ -648,9 +688,8 @@ namespace KeycapIdle
                 data.failStreak++;
                 data.maxFailStreak = Math.Max(data.maxFailStreak, data.failStreak);
                 data.breakCount++;
-                data.shield = false;
                 if (data.repairKit) { data.repairKit = false; data.level = Mathf.Max(0, from - KeycapData.RepairDrop(from)); }
-                else { data.level = 0; data.autoEnhanceReady = true; }
+                else { data.level = 0; data.autoEnhanceReady = true; data.offerLevel = from; data.offerKind = data.capKind; offerWait = 1.5f; }
                 pendingMsg = $"지난번 강화 결과는... 파괴\n+{from} → +{data.level}";
             }
             Save();
@@ -663,15 +702,25 @@ namespace KeycapIdle
             return EnhanceResult.Keep;
         }
 
-        void CheckRecord(int from)
+        /// <summary>최고 기록을 고치고, 새 외형이면 도감 보너스 TP를 줘요 (준 만큼 돌려줌).</summary>
+        double RecordBonus(out bool record)
         {
-            if (data.level <= data.bestLevel) return;
+            record = data.level > data.bestLevel;
+            if (!record) return 0;
             int oldTier = KeycapData.TierIndex(data.bestLevel);
             data.bestLevel = data.level;
-            if (KeycapData.TierIndex(data.level) > oldTier)
+            if (KeycapData.TierIndex(data.level) <= oldTier) return 0;
+            double bonus = Math.Ceiling(SellValue(data.level) * 0.3);
+            data.points += bonus;
+            return bonus;
+        }
+
+        void CheckRecord(int from)
+        {
+            double bonus = RecordBonus(out bool record);
+            if (!record) return;
+            if (bonus > 0)
             {
-                double bonus = Math.Ceiling(SellValue(data.level) * 0.3);
-                data.points += bonus;
                 Play(discoverClip);
                 Toast($"도감 등록! {KeycapData.Tier(data.level).Name} 키캡\n보너스 +{NumberFormat.Fmt(bonus)} TP", 3f);
             }
@@ -681,12 +730,14 @@ namespace KeycapIdle
         void OnSell()
         {
             if (enhancing) return;
+            if (data.level <= 0) { Fail("+1부터 팔 수 있어요!\n먼저 강화해 보세요"); return; }
             if (data.level >= SellConfirmFromLevel) ShowSellConfirm();
             else DoSell();
         }
 
         void DoSell()
         {
+            if (data.level <= 0 || enhancing) return;
             double price = SellValue(data.level);
             int sold = data.level;
             data.points += price;
@@ -926,10 +977,11 @@ namespace KeycapIdle
                 : already100 ? "지금은 성공 확률이\n이미 <color=#FFB347>100%</color>예요"
                 : data.hammerTickets > 0 ? $"강화할 때 불 온도 맞추기\n최대 <color=#FFB347>+5%</color>  <color=#FFE066>({data.hammerTickets}개 있음)</color>"
                 : "강화할 때 불 온도 맞추기\n최대 <color=#FFB347>+5%</color>");
-            StoreButtons(r, max || hammerReady, KeycapData.HammerCost(lv), KeycapTier.Hex("#C8822E"), GetHammer, GetHammer,
+            // 싼 키캡에서 잔뜩 사 두었다가 높은 키캡에 쓰지 못하게: 값은 가장 높은 키캡 기준, TP로는 다 쓰고 나서 1개씩
+            StoreButtons(r, max || hammerReady, KeycapData.HammerCost(HighestCapLevel), KeycapTier.Hex("#C8822E"), GetHammer, GetHammer,
                 hammerLow ? $"+{KeycapData.HammerFromLevel}부터" : already100 ? "이미 100%" : null,
                 hammerLow ? $"장인의 망치는 +{KeycapData.HammerFromLevel}부터 쓸 수 있어요!" : "지금은 성공 확률이 이미 100%라\n망치가 필요 없어요!",
-                hammerReady ? "준비됨" : null, tool: 2);
+                hammerReady ? "준비됨" : null, tool: 2, buyBlocked: data.hammerTickets > 0 ? "가지고 있는 망치를 먼저 써요!\nTP로는 한 번에 1개만 살 수 있어요" : null);
 
             // 4. 수리 키트 (+15부터): 부서지면 +0 대신 몇 단계만 내려감 (+15~19는 1, +20~24는 2, +25부터 3)
             r = StoreRow(win, 3, "repair", "수리 키트", data.repairKit ? "<color=#FF8A8A>챙겨 둠!</color>\n부서지면 고쳐 줘요"
@@ -943,7 +995,7 @@ namespace KeycapIdle
             bool noAuto = data.autoLevel <= 0;
             r = StoreRow(win, 4, "overclock", "오버클럭 칩", oc ? $"<color=#5FE0A0>작동 중!</color>\n{Remain(data.overclockUntil)} 남음"
                 : noAuto ? "자동 타건기를\n먼저 사 주세요" : $"10분 동안\n자동 타건기 <color=#5FE0A0>2배</color>");
-            StoreButtons(r, oc, KeycapData.OverclockCost(data.autoLevel), KeycapTier.Hex("#2E9A6A"), UseOverclock, UseOverclock,
+            StoreButtons(r, oc, KeycapData.OverclockCost(AutoRate(false)), KeycapTier.Hex("#2E9A6A"), UseOverclock, UseOverclock,
                 noAuto ? "타건기 필요" : null, "자동 타건기가 있어야 쓸 수 있어요!", oc ? "작동 중" : null, tool: 4);
         }
 
@@ -985,7 +1037,7 @@ namespace KeycapIdle
 
         /// <summary>상점 한 줄의 [TP로 사기] [광고 보고] 두 버튼.</summary>
         void StoreButtons(RectTransform row, bool owned, double cost, Color color, Action onBuy, Action onAd,
-            string lockedLabel = null, string lockedMsg = null, string ownedLabel = null, int tool = -1, bool adOnly = false)
+            string lockedLabel = null, string lockedMsg = null, string ownedLabel = null, int tool = -1, bool adOnly = false, string buyBlocked = null)
         {
             if (!owned && lockedLabel != null)
             {
@@ -1018,8 +1070,9 @@ namespace KeycapIdle
                 UI.Place(adOnlyBtn.Image.rectTransform, new Vector2(1, 0.5f), new Vector2(-20, 0), new Vector2(335, 125));
                 return;
             }
-            var buy = UI.Btn(row, $"TP로 사기\n<size=26>{NumberFormat.Fmt(cost)}</size>", data.points >= cost ? color : Palette.Disabled, 28, () =>
+            var buy = UI.Btn(row, $"TP로 사기\n<size=26>{NumberFormat.Fmt(cost)}</size>", data.points >= cost && buyBlocked == null ? color : Palette.Disabled, 28, () =>
             {
+                if (buyBlocked != null) { Fail(buyBlocked); return; }
                 if (!Spend(cost)) return;
                 onBuy();
             });
@@ -1045,8 +1098,19 @@ namespace KeycapIdle
         /// <summary>오늘 광고(패스)로 더 받을 수 있는 횟수 (날이 바뀌면 다시 채워져요).</summary>
         int AdToolLeft(int tool)
         {
-            if (data.adToolDay != Today) { data.adToolDay = Today; Array.Clear(data.adToolUses, 0, data.adToolUses.Length); }
+            if (Today != data.adToolDay) { data.adToolDay = Today; Array.Clear(data.adToolUses, 0, data.adToolUses.Length); }
             return KeycapData.ToolAdLimit[tool] - data.adToolUses[tool];
+        }
+
+        /// <summary>가진 키캡 중 지금 가장 높은 단계 (끼고 있는 것 포함, +29까지).</summary>
+        int HighestCapLevel
+        {
+            get
+            {
+                int best = data.level;
+                for (int k = 0; k < CapKinds.Count; k++) if (k != data.capKind) best = Math.Max(best, data.capLevel[k]);
+                return Math.Min(best, KeycapData.MaxLevel - 1);
+            }
         }
 
         /// <summary>망치는 가지고 있다가, 강화하기를 누를 때 불 온도 맞추기로 써요.</summary>
@@ -1851,7 +1915,7 @@ namespace KeycapIdle
         void OnAdWatched()
         {
             adsWatched++;
-            if (data.adPass || adsWatched < PassOfferAds || data.passOfferDay == Today) return;
+            if (data.adPass || adsWatched < PassOfferAds || Today == data.passOfferDay) return;
             passOfferWait = 1.6f; // 보상 알림을 먼저 보고 나서
         }
 
@@ -2177,14 +2241,14 @@ namespace KeycapIdle
             else if (data.shield) breakText.text = $"<color=#C9A8FF>파괴 확률 {NumberFormat.Percent(brk)} → 보호 테이프가 막아줘요</color>";
             else if (data.repairKit) breakText.text = $"<color=#FF8A8A>파괴 확률 {NumberFormat.Percent(brk)} → 수리 키트로 +{Mathf.Max(0, lv - KeycapData.RepairDrop(lv))}까지만</color>";
             else breakText.text = $"<color=#FF7BA8>파괴 확률 {NumberFormat.Percent(brk)}</color>";
-            sellText.text = $"판매가\n{NumberFormat.Fmt(SellValue(lv))} TP";
+            sellText.text = lv <= 0 ? "" : $"판매가\n{NumberFormat.Fmt(SellValue(lv))} TP";
 
             double cost = KeycapData.EnhanceCost(lv);
             enhanceBtn.Label.text = max ? "최고 단계!" : HammerUsable ? $"강화하기\n<size=36>{NumberFormat.Fmt(cost)} TP · 망치 {data.hammerTickets}</size>"
                 : $"강화하기\n<size=40>{NumberFormat.Fmt(cost)} TP</size>";
             enhanceBtn.Image.color = (!max && !enhancing && data.points >= cost) ? Palette.Orange : Palette.Disabled;
-            sellBtn.Label.text = $"판매하기\n<size=36>+{NumberFormat.Fmt(SellValue(lv))}</size>";
-            sellBtn.Image.color = enhancing ? Palette.Disabled : Palette.Green;
+            sellBtn.Label.text = lv <= 0 ? "판매하기\n<size=32>+1부터</size>" : $"판매하기\n<size=36>+{NumberFormat.Fmt(SellValue(lv))}</size>";
+            sellBtn.Image.color = enhancing || lv <= 0 ? Palette.Disabled : Palette.Green;
 
             // 장인 게이지
             bool showGauge = !max && (baseChance < 1f || data.gauge > 0);
@@ -2373,11 +2437,14 @@ namespace KeycapIdle
             if (openPanel != null) Destroy(openPanel);
             openPanel = null;
             panelDismiss = null;
+            panelLocked = false;
         }
+
+        bool panelLocked; // 창 안의 버튼으로만 닫을 수 있음
 
         void DismissPanel()
         {
-            if (openPanel == null || AdService.IsShowing) return;
+            if (openPanel == null || AdService.IsShowing || panelLocked) return;
             if (challenge != null) return; // 챌린지 도중에는 Esc로 못 나감
             if (forging) return; // 망치 게임 도중에도
             var a = panelDismiss;
@@ -2547,14 +2614,20 @@ namespace KeycapIdle
         void SwitchKeycap(int k)
         {
             if (!data.capOpen[k] || k == data.capKind) return;
-            if (enhancing) { Toast("강화가 끝나면 바꿀 수 있어요"); return; }
+            if (enhancing || data.offerLevel > 0) { Toast("강화가 끝나면 바꿀 수 있어요"); return; }
             autoEnhanceOn = false;
             data.autoEnhanceReady = false; // 바꿔 낀 키캡은 부서진 게 아니니까 자동 강화 없음
-            data.capLevel[data.capKind] = data.level;
+            int old = data.capKind;
+            data.capLevel[old] = data.level;
+            // 윤활유·테이프·장인 게이지는 그 키캡에 붙어 있어요 (다시 끼면 그대로)
+            bool left = data.lube || data.shield || data.gauge >= 1f;
+            data.capLube[old] = data.lube; data.capShield[old] = data.shield; data.capGauge[old] = data.gauge;
             data.capKind = k;
             data.level = data.capLevel[k];
+            data.lube = data.capLube[k]; data.shield = data.capShield[k]; data.gauge = Mathf.Clamp(data.capGauge[k], 0f, 100f);
+            data.hammerBonus = 0;
             Play(coinClip);
-            Toast($"{CapKinds.FullName(k)}로 바꿨어요!\n<size=30>{CapKinds.Traits[k]}</size>", 2.5f);
+            Toast($"{CapKinds.FullName(k)}로 바꿨어요!\n<size=30>{(left ? $"윤활유·테이프·게이지는 {CapKinds.Names[old]} 키캡에 남아 있어요" : CapKinds.Traits[k])}</size>", 2.5f);
             RefreshKeycap(); RefreshHud(); Save();
             OpenKeycapTree();
         }
@@ -2695,10 +2768,10 @@ namespace KeycapIdle
         UIButton attendBtn;
         bool attendAutoShown;
 
-        bool AttendReady => data.attendDay != Today;
+        bool AttendReady => Today != data.attendDay;
 
         /// <summary>이번 바퀴(7일)에서 이미 받은 칸 수.</summary>
-        int AttendDone => data.attendDay == Today ? (data.attendCount - 1) % KeycapData.AttendDays + 1 : data.attendCount % KeycapData.AttendDays;
+        int AttendDone => Today == data.attendDay ? Math.Max(0, data.attendCount - 1) % KeycapData.AttendDays + 1 : data.attendCount % KeycapData.AttendDays;
 
         void RefreshAttendBtn()
         {
@@ -2748,7 +2821,7 @@ namespace KeycapIdle
                 }
             }
 
-            bool adUsed = data.attendAdDay == Today;
+            bool adUsed = Today == data.attendAdDay;
             var btn = ready
                 ? UI.Btn(win, "선물 받기!", Palette.Green, 52, ClaimAttendance)
                 : !adUsed
@@ -2773,11 +2846,11 @@ namespace KeycapIdle
         /// <summary>오늘 받은 출석 선물을 광고 보고 한 번 더 (하루 1번).</summary>
         void ClaimAttendanceAgain()
         {
-            if (AttendReady || data.attendAdDay == Today) return;
+            if (AttendReady || Today == data.attendAdDay) return;
             AdService.ShowRewarded(this, panelLayer, () =>
             {
-                if (data.attendAdDay == Today) return;
-                int day = (data.attendCount - 1) % KeycapData.AttendDays;
+                if (Today == data.attendAdDay) return;
+                int day = Math.Max(0, data.attendCount - 1) % KeycapData.AttendDays;
                 string msg = GiveAttendReward(day);
                 data.attendAdDay = Today;
                 Toast($"출석 선물 한 번 더!\n{msg}", 3f);
@@ -3110,11 +3183,41 @@ namespace KeycapIdle
 
         // ───────────────────────── 타건 챌린지 ─────────────────────────
 
-        static int Today => (int)(DateTime.Now.Date.Ticks / TimeSpan.TicksPerDay);
+        /// <summary>오늘 (0001-01-01부터 며칠째). 시계를 뒤로 돌려도 날짜는 거꾸로 가지 않아요.</summary>
+        int Today { get { UpdateDay(); return data.lastDay; } }
+
+        /// <summary>
+        /// 시계를 앞뒤로 돌려 하루 선물을 또 받거나 오버클럭을 며칠씩 켜 두지 못하게.
+        /// 폰 시계가 잠깐 잘못됐던 친구가 오래 갇히지 않게, 아무리 앞서도 7일까지만 기다리면 돼요.
+        /// </summary>
+        void UpdateDay()
+        {
+            int real = (int)(DateTime.Now.Date.Ticks / TimeSpan.TicksPerDay);
+            if (real == data.lastDay) return;
+            if (real > data.lastDay) { data.lastDay = real; return; }
+            int max = real + 7;
+            if (data.lastDay <= max) return;
+            data.lastDay = max;
+            data.attendDay = Math.Min(data.attendDay, max);
+            data.attendAdDay = Math.Min(data.attendAdDay, max);
+            data.adToolDay = Math.Min(data.adToolDay, max);
+            data.challengeDay = Math.Min(data.challengeDay, max);
+            data.missionDay = Math.Min(data.missionDay, max);
+            data.passOfferDay = Math.Min(data.passOfferDay, max);
+        }
+
+        /// <summary>끝나는 시각이 말이 안 되게 멀면 (시계를 돌렸으면) 원래 길이로 줄여요.</summary>
+        void ClampTimers()
+        {
+            long now = DateTime.UtcNow.Ticks;
+            data.overclockUntil = Math.Min(data.overclockUntil, now + TimeSpan.TicksPerSecond * KeycapData.OverclockSeconds);
+            for (int p = 0; p < KeycapData.PackCount; p++)
+                data.packReady[p] = Math.Min(data.packReady[p], now + (p == KeycapData.DailyPack ? TimeSpan.TicksPerDay : TimeSpan.TicksPerSecond * KeycapData.PackCooldownSeconds[p]));
+        }
 
         void ResetChallengeDay()
         {
-            if (data.challengeDay == Today) return;
+            if (Today == data.challengeDay) return;
             data.challengeDay = Today;
             data.challengePlays = 0;
             data.challengeAdUsed = false;
@@ -3246,14 +3349,17 @@ namespace KeycapIdle
             bool hasEarned = earned >= 1;
             void Claim(double amount)
             {
-                if (amount < 1) return;
+                if (amount < 1 || data.offlinePending <= 0) return;
+                data.offlinePending = 0;
                 data.points += amount;
+                Save();
                 Play(discoverClip);
                 Toast($"+{NumberFormat.Fmt(amount)} TP 받았어요!");
                 RefreshHud();
             }
 
             var win = OpenPanel("다녀오셨군요!", 820, false, () => Claim(earned));
+            offlinePanel = openPanel;
             string text = hasEarned
                 ? $"자리를 비운 동안 자동 타건기가\n<color=#FFE066>{NumberFormat.Fmt(earned)} TP</color>를 모았어요!"
                 : "다시 와 줘서 반가워요!\n오늘도 최고의 키캡을 만들어 봐요!";

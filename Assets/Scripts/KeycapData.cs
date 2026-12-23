@@ -146,7 +146,7 @@ namespace KeycapIdle
         public static double EnhanceCost(int level) => level <= 20
             ? Math.Ceiling(10 * Math.Pow(1.6, level))
             : Math.Ceiling(10 * Math.Pow(1.6, 20) * Math.Pow(1.4, level - 20));
-        public static double SellPrice(int level) => level <= 0 ? 5 : level <= 20
+        public static double SellPrice(int level) => level <= 0 ? 0 : level <= 20 // +0은 못 팔아요 (누르기보다 +0 팔기 연타가 이득이었어요)
             ? Math.Ceiling(20 * Math.Pow(1.75, level))
             : Math.Ceiling(20 * Math.Pow(1.75, 20) * Math.Pow(1.5, level - 20));
         public static double TapValue(int level) => Math.Floor(1 + level + 0.5 * level * level);
@@ -220,7 +220,8 @@ namespace KeycapIdle
         public static int RepairDrop(int level) => level >= 25 ? 3 : level >= 20 ? 2 : 1;
         public static double RepairCost(int level) => Math.Ceiling(EnhanceCost(level) * 2.5);
         public const int OverclockSeconds = 10 * 60; // 오버클럭 칩: 10분 동안 자동 타건기 2배
-        public static double OverclockCost(int autoLevel) => Math.Max(100, Math.Ceiling(AutoIncome(autoLevel) * 300));
+        /// <summary>값 = 지금 자동 수입(오라·키캡 보너스 포함) 5분어치.</summary>
+        public static double OverclockCost(double autoPerSecond) => Math.Max(100, Math.Ceiling(autoPerSecond * 300));
 
         public static readonly string[] SwitchNames = { "적축", "갈축", "청축" };
         public static readonly string[] SwitchDescs =
@@ -317,6 +318,17 @@ namespace KeycapIdle
         public int adToolDay;        // 광고로 도구를 받은 날
         public int[] adToolUses;     // 그날 광고(패스)로 받은 횟수: 윤활유, 보호 테이프, 장인의 망치, 수리 키트, 오버클럭 칩
 
+        // 끼고 있지 않은 키캡에 붙어 있는 것들. 윤활유·테이프·장인 게이지는 그 키캡에 남아요
+        // (예전엔 +2 키캡에서 26 TP로 산 윤활유를 +29 키캡에 쓸 수 있어서 TP가 끝없이 늘어났어요)
+        public bool[] capLube;
+        public bool[] capShield;
+        public float[] capGauge;
+
+        public int offerLevel;       // 수리 키트 없이 부서진 단계 (고칠지 아직 안 골랐으면 0보다 큼. 껐다 켜도 다시 물어봐요)
+        public int offerKind;        // 그때 끼고 있던 키캡
+        public double offlinePending; // 꺼 둔 동안 모았는데 아직 안 받은 TP
+        public int lastDay;          // 게임이 아는 가장 최근 날짜 (시계를 뒤로 돌려 하루 선물을 또 받지 못하게)
+
         // 키캡 친구 (꾸미기만, TP로 사요)
         public int[] friendLv;       // 0 없음, 1 가짐, 2 색 바꾸기 열림
         public int[] friendColor;    // 고른 색 (0~2)
@@ -379,7 +391,8 @@ namespace KeycapIdle
             autoLevel = Mathf.Clamp(autoLevel, 0, KeycapData.MaxAutoLevel);
             switchType = Mathf.Clamp(switchType, 0, 2);
             if (!ownedSwitch[switchType]) switchType = 0;
-            if (double.IsNaN(points) || points < 0) points = 0;
+            if (double.IsNaN(points) || double.IsInfinity(points) || points < 0) points = 0;
+            if (double.IsNaN(offlinePending) || double.IsInfinity(offlinePending) || offlinePending < 0) offlinePending = 0;
             if (float.IsNaN(gauge)) gauge = 0;
             gauge = Mathf.Clamp(gauge, 0f, 100f);
             if (packReady == null || packReady.Length != KeycapData.PackCount)
@@ -403,6 +416,9 @@ namespace KeycapIdle
             capBest = Resize(capBest, CapKinds.Count);
             capOpen = Resize(capOpen, CapKinds.Count);
             capMasterShown = Resize(capMasterShown, CapKinds.Count);
+            capLube = Resize(capLube, CapKinds.Count);
+            capShield = Resize(capShield, CapKinds.Count);
+            capGauge = Resize(capGauge, CapKinds.Count);
             if (oldSave) capBest[0] = bestLevel;
             for (int k = 0; k < CapKinds.Count; k++)
             {
