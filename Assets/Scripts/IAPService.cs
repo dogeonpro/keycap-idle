@@ -35,35 +35,35 @@ namespace KeycapIdle
         public static bool Busy { get; private set; }
 
 #if UNITY_ANDROID && !UNITY_EDITOR
-        static PurchasingController ctl;
-        static string storeName;
+        static StoreController ctl; // Unity IAP 5.3.1 (5.4부터는 기기 정보를 모아서 어린이 게임에 안 써요. 올리지 마세요!)
+        static bool connected;
 
         public static async void Init()
         {
             if (ctl != null) return;
             try
             {
-                ctl = new PurchasingController(UnityIAPServices.GetDefaultStore());
+                ctl = new StoreController();
 
                 // 이벤트는 Connect 전에 모두 연결 (지난번에 끝나지 않은 결제가 바로 올 수 있어요)
-                ctl.OnPurchasePending += (s, order) =>
+                ctl.OnPurchasePending += order =>
                 {
                     Grant(order);              // 먼저 주고 저장한 뒤
                     ctl.ConfirmPurchase(order); // 결제 확정
                     Busy = false;
                     OnChanged?.Invoke();
                 };
-                ctl.OnPurchaseConfirmed += (s, order) =>
+                ctl.OnPurchaseConfirmed += order =>
                 {
                     if (order is FailedOrder f) Debug.LogWarning($"[IAP] 확정 실패: {f.FailureReason} {f.Details}");
                 };
-                ctl.OnPurchaseFailed += (s, f) =>
+                ctl.OnPurchaseFailed += f =>
                 {
                     Busy = false;
                     Debug.LogWarning($"[IAP] 결제 실패: {f.FailureReason} {f.Details}");
                     if (f.FailureReason == PurchaseFailureReason.DuplicateTransaction)
                     {
-                        ctl.FetchPurchases(s); // 이미 산 상품: 다시 찾아서 주기
+                        ctl.FetchPurchases(); // 이미 산 상품: 다시 찾아서 주기
                         return;
                     }
                     OnFailed?.Invoke(f.FailureReason == PurchaseFailureReason.UserCancelled ? null
@@ -71,32 +71,32 @@ namespace KeycapIdle
                         : "결제를 마치지 못했어요.\n잠시 뒤 다시 해 보세요");
                     OnChanged?.Invoke();
                 };
-                ctl.OnPurchaseDeferred += (s, d) =>
+                ctl.OnPurchaseDeferred += d =>
                 {
                     Busy = false;
                     OnFailed?.Invoke("결제가 승인을 기다리고 있어요.\n승인되면 자동으로 받아요!");
                     OnChanged?.Invoke();
                 };
-                ctl.OnProductsFetched += (s, list) =>
+                ctl.OnProductsFetched += list =>
                 {
-                    var p = ctl.GetProductById(AdPassId, s);
+                    var p = ctl.GetProductById(AdPassId);
                     AdPassPrice = p?.metadata?.localizedPriceString;
                     Ready = p != null && p.availableToPurchase;
                     OnChanged?.Invoke();
-                    ctl.FetchPurchases(s); // 예전에 산 광고 패스 찾기 (앱을 지웠다 깔아도 돌아와요)
+                    ctl.FetchPurchases(); // 예전에 산 광고 패스 찾기 (앱을 지웠다 깔아도 돌아와요)
                 };
-                ctl.OnProductsFetchFailed += (s, f) => Debug.LogWarning($"[IAP] 상품 정보 실패: {f.FailureReason}");
-                ctl.OnPurchasesFetched += (s, orders) =>
+                ctl.OnProductsFetchFailed += f => Debug.LogWarning($"[IAP] 상품 정보 실패: {f.FailureReason}");
+                ctl.OnPurchasesFetched += orders =>
                 {
                     foreach (var o in orders.ConfirmedOrders) Grant(o);
                 };
-                ctl.OnPurchasesFetchFailed += (s, f) => Debug.LogWarning($"[IAP] 구매 내역 실패: {f.Message}");
-                ctl.OnStoreConnected += s =>
+                ctl.OnPurchasesFetchFailed += f => Debug.LogWarning($"[IAP] 구매 내역 실패: {f.Message}");
+                ctl.OnStoreConnected += () =>
                 {
-                    storeName = s;
-                    ctl.FetchProducts(new List<ProductDefinition> { new ProductDefinition(AdPassId, ProductType.NonConsumable) }, s);
+                    connected = true;
+                    ctl.FetchProducts(new List<ProductDefinition> { new ProductDefinition(AdPassId, ProductType.NonConsumable) });
                 };
-                ctl.OnStoreDisconnected += (s, f) =>
+                ctl.OnStoreDisconnected += f =>
                 {
                     Ready = false;
                     Debug.LogWarning($"[IAP] 스토어 연결 끊김: {f.Message}");
@@ -121,7 +121,7 @@ namespace KeycapIdle
         public static void BuyAdPass(MonoBehaviour host, Transform overlay)
         {
             if (Busy) return;
-            var p = ctl != null && storeName != null ? ctl.GetProductById(AdPassId, storeName) : null;
+            var p = ctl != null && connected ? ctl.GetProductById(AdPassId) : null;
             if (p == null || !Ready)
             {
                 if (ctl != null) ctl.Connect();
@@ -137,10 +137,10 @@ namespace KeycapIdle
         public static void Restore(Action<bool> done)
         {
             if (ctl == null) { done?.Invoke(false); return; }
-            ctl.RestoreTransactions((s, ok, err) =>
+            ctl.RestoreTransactions((ok, err) =>
             {
                 if (!ok) Debug.LogWarning("[IAP] 복원 실패: " + err);
-                if (ok) ctl.FetchPurchases(s);
+                if (ok) ctl.FetchPurchases();
                 done?.Invoke(ok);
             });
         }

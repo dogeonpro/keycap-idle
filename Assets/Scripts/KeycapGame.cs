@@ -842,7 +842,6 @@ namespace KeycapIdle
             IAPService.OnOwned += OnProductOwned;
             IAPService.OnFailed += OnPurchaseFailed;
             IAPService.OnChanged += OnPurchaseChanged;
-            AdService.Watched += OnAdWatched;
             IAPService.Init();
         }
 
@@ -851,7 +850,6 @@ namespace KeycapIdle
             IAPService.OnOwned -= OnProductOwned;
             IAPService.OnFailed -= OnPurchaseFailed;
             IAPService.OnChanged -= OnPurchaseChanged;
-            AdService.Watched -= OnAdWatched;
         }
 
         void OnProductOwned(string id)
@@ -882,7 +880,7 @@ namespace KeycapIdle
             bool owned = data.adPass;
 
             var card = UI.Img(win, Palette.Row).rectTransform;
-            UI.Place(card, new Vector2(0.5f, 1), new Vector2(0, -250), new Vector2(860, 640));
+            UI.Place(card, new Vector2(0.5f, 1), new Vector2(0, -250), new Vector2(860, 610));
 
             var ic = IconImage(card, "adpass");
             UI.Place(ic.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -20), new Vector2(210, 210));
@@ -911,14 +909,19 @@ namespace KeycapIdle
             bool can = IAPService.Ready && !IAPService.Busy;
             var buy = UI.Btn(win, IAPService.Busy ? "결제 중..." : $"사기\n<size=34>{price}</size>", can ? Palette.Green : Palette.Disabled, 50,
                 () => { if (!IAPService.Busy) IAPService.BuyAdPass(this, panelLayer); }); // 구글 플레이 결제 창으로
-            UI.Place(buy.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -915), new Vector2(600, 150));
+            UI.Place(buy.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -875), new Vector2(600, 140));
 
-            var note = UI.Label(win, "구글 플레이로 결제해요", 30, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
-            UI.Place(note.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -1075), new Vector2(800, 44));
+            // 미성년자에게 꼭 알려야 하는 말 (전자상거래법 제13조 제3항). 지우지 마세요!
+            var note = UI.Label(win,
+                "<color=#FFE066>TP가 아니라 진짜 돈을 내요</color> (구글 플레이 결제)\n" +
+                "미성년자는 부모님(법정대리인)께 먼저 허락받아요.\n허락 없이 사면 본인이나 부모님이 결제를 취소할 수 있어요.",
+                28, Color.white, TextAnchor.MiddleCenter, FontStyle.Normal);
+            UI.Place(note.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -1025), new Vector2(860, 125));
+            UI.BestFit(note, 22);
 
             var restore = UI.Btn(win, "예전에 샀어요 (다시 받기)", Palette.Row, 30, () =>
                 IAPService.Restore(ok => Toast(ok ? (data.adPass ? "광고 패스가 이미 있어요!" : "산 기록을 찾고 있어요.\n있으면 곧 들어와요!") : "다시 받기를 하지 못했어요.\n잠시 뒤 다시 해 보세요")));
-            UI.Place(restore.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -1140), new Vector2(520, 90));
+            UI.Place(restore.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -1165), new Vector2(520, 85));
         }
 
         /// <summary>탭 버튼 오른쪽 위 작은 빨간 딱지.</summary>
@@ -1761,9 +1764,49 @@ namespace KeycapIdle
                 IAPService.Restore(ok => Toast(ok ? (data.adPass ? "광고 패스가 이미 있어요!" : "산 기록을 찾고 있어요.\n있으면 곧 들어와요!") : "다시 받기를 하지 못했어요.\n잠시 뒤 다시 해 보세요")));
             UI.Place(restore.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -985), new Vector2(600, 100));
 
+            var priv = UI.Btn(win, "개인정보 처리방침", Palette.Row, 30, OpenPrivacy);
+            UI.Place(priv.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(-215, -1100), new Vector2(410, 90));
+            var cred = UI.Btn(win, "소리·글꼴 출처", Palette.Row, 30, OpenCredits);
+            UI.Place(cred.Image.rectTransform, new Vector2(0.5f, 1), new Vector2(215, -1100), new Vector2(410, 90));
+
             var ver = UI.Label(win, $"키캡키우기 v{Application.version}", 28, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
-            UI.Place(ver.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -1110), new Vector2(800, 44));
+            UI.Place(ver.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -1200), new Vector2(800, 44));
         }
+
+        /// <summary>글만 있는 창. 닫으면 설정으로 돌아가요.</summary>
+        void OpenTextPanel(string title, string text)
+        {
+            var win = OpenPanel(title, 1560, true, OpenSettings);
+            var t = UI.Label(win, text, 32, Color.white, TextAnchor.UpperLeft, FontStyle.Normal);
+            UI.Place(t.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -150), new Vector2(840, 1230));
+            UI.BestFit(t, 22);
+        }
+
+        /// <summary>개인정보 처리방침 요약. 전체 글은 docs/개인정보처리방침.md (둘을 늘 같이 고치기. 진짜 광고를 붙이면 꼭 고쳐야 해요).</summary>
+        void OpenPrivacy() => OpenTextPanel("개인정보 처리방침",
+            "<color=#FFE066>모으지 않아요</color>\n" +
+            "회원가입이 없어요. 이름, 나이, 전화번호, 이메일, 위치를 묻거나 모으지 않아요.\n\n" +
+            "<color=#FFE066>게임 기록은 내 폰에만</color>\n" +
+            "TP, 키캡, 설정은 이 폰에만 저장돼요. 개발자에게 보내지 않아요. 앱을 지우면 같이 지워져요. (폰의 백업을 켜 두었으면 내 구글 계정에 백업될 수 있어요)\n\n" +
+            "<color=#FFE066>결제</color>\n" +
+            "광고 패스 결제는 구글 플레이가 맡아요. 카드 번호 같은 결제 정보는 개발자가 받지 않아요. 샀는지 확인하는 구매 기록만 이 폰에서 써요.\n\n" +
+            "<color=#FFE066>광고</color>\n" +
+            "지금 버전에는 진짜 광고가 없어요. 광고를 넣게 되면 이 글을 먼저 고치고, 어린이에게 맞춤형 광고는 보여 주지 않아요.\n\n" +
+            "<color=#FFE066>문의</color>\n" +
+            "만든 사람: dogeonpro\n궁금한 점은 구글 플레이의 이 게임 페이지에 적힌 개발자 연락처로 보호자와 함께 물어봐 주세요.");
+
+        /// <summary>쓴 재료의 출처와 허락 조건 (자세한 내용은 CREDITS.md).</summary>
+        void OpenCredits() => OpenTextPanel("소리·글꼴 출처",
+            "<color=#FFE066>타건음</color>\n" +
+            "Keyboard sounds from Mechvibes (https://mechvibes.com)\n녹음: Hai Nguyen\n" +
+            "허락 조건: CC BY 4.0\nhttps://creativecommons.org/licenses/by/4.0/\n" +
+            "바꾼 점: 키 소리를 잘라 내고, 모노로 바꾸고, 크기를 맞췄어요.\n\n" +
+            "<color=#FFE066>글꼴</color>\n" +
+            "주아 (Jua)\nCopyright 2018 The Jua Project Authors\nSIL Open Font License 1.1\nhttps://openfontlicense.org\n\n" +
+            "<color=#FFE066>조명과 재질 사진</color>\n" +
+            "Poly Haven - Studio Small 03 (Greg Zaal), CC0\nambientCG - Wood051, Metal009, Plastic013A, CC0\n\n" +
+            "<color=#FFE066>그 밖</color>\n" +
+            "나머지 소리, 음악, 키캡, 효과는 직접 만들었어요.");
 
         float lastPreview;
 
@@ -1899,49 +1942,6 @@ namespace KeycapIdle
             if (passWiggle < 0) passWiggle = 4f;
             float w = passWiggle > 3.4f ? Mathf.Sin((4f - passWiggle) * 40f) * 9f * (passWiggle - 3.4f) / 0.6f : 0f;
             passBadge.localRotation = Quaternion.Euler(0, 0, -6f + w);
-            if (passOfferWait > 0 && openPanel == null && !enhancing && !AdService.IsShowing)
-            {
-                passOfferWait -= dt;
-                if (passOfferWait <= 0) OpenPassOffer();
-            }
-        }
-
-        // ───────────────────────── 광고 패스 권하기 (하루 한 번) ─────────────────────────
-        // 광고를 3번 끝까지 보면, 보상을 받은 뒤 조용히 한 번 권해요. 하루에 한 번만.
-        const int PassOfferAds = 3;
-        int adsWatched;
-        float passOfferWait;
-
-        void OnAdWatched()
-        {
-            adsWatched++;
-            if (data.adPass || adsWatched < PassOfferAds || Today == data.passOfferDay) return;
-            passOfferWait = 1.6f; // 보상 알림을 먼저 보고 나서
-        }
-
-        void OpenPassOffer()
-        {
-            if (data.adPass || challenge != null) return;
-            data.passOfferDay = Today;
-            Save();
-            var win = OpenPanel("광고 없이 바로 받을래요?", 1060, false);
-            passPanel = openPanel;
-            var ic = IconImage(win, "adpass");
-            UI.Place(ic.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -150), new Vector2(220, 220));
-            var body = UI.Label(win,
-                $"오늘 광고를 <color=#FFE066>{adsWatched}번</color> 봤어요!\n" +
-                "광고 패스가 있으면 기다리지 않고\n보상을 <color=#FFE066>바로</color> 받아요\n\n" +
-                "<color=#5FE0A0>한 번만 사면 계속!</color>\n<size=30><color=#B8BEE8>매달 나가는 돈이 없어요</color></size>",
-                40, Color.white, TextAnchor.UpperCenter, FontStyle.Normal);
-            UI.Place(body.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -390), new Vector2(860, 330));
-
-            string price = IAPService.AdPassPrice ?? "가격 확인 중...";
-            bool can = IAPService.Ready && !IAPService.Busy;
-            var buy = UI.Btn(win, $"사기\n<size=32>{price}</size>", can ? Palette.Green : Palette.Disabled, 46,
-                () => { if (!IAPService.Busy) IAPService.BuyAdPass(this, panelLayer); });
-            UI.Place(buy.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(170, 60), new Vector2(480, 150));
-            var no = UI.Btn(win, "괜찮아요", Palette.Disabled, 40, ClosePanel);
-            UI.Place(no.Image.rectTransform, new Vector2(0.5f, 0), new Vector2(-280, 60), new Vector2(300, 150));
         }
 
         // ───────────────────────── 2배 중 불꽃 테두리 ─────────────────────────
@@ -3203,7 +3203,6 @@ namespace KeycapIdle
             data.adToolDay = Math.Min(data.adToolDay, max);
             data.challengeDay = Math.Min(data.challengeDay, max);
             data.missionDay = Math.Min(data.missionDay, max);
-            data.passOfferDay = Math.Min(data.passOfferDay, max);
         }
 
         /// <summary>끝나는 시각이 말이 안 되게 멀면 (시계를 돌렸으면) 원래 길이로 줄여요.</summary>

@@ -293,7 +293,6 @@ namespace KeycapIdle
         public bool adPass;          // 광고 패스 (앱 안 결제, 한 번 사면 계속)
         public int hammerTickets;    // 가지고 있는 장인의 망치 (쓰면 불 온도 맞추기)
         public float hammerBonus;    // 망치로 얻은 다음 강화 1번 보너스 (0, 0.02, 0.05)
-        public int passOfferDay;     // 광고 패스를 권하는 창을 마지막으로 보여 준 날 (하루 한 번만)
         public int tutorialStep;     // 처음 안내 단계 (99 = 끝)
         public int switchType;
         public bool[] ownedSwitch;
