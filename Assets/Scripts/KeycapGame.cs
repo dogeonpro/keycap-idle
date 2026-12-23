@@ -843,6 +843,8 @@ namespace KeycapIdle
             IAPService.OnFailed += OnPurchaseFailed;
             IAPService.OnChanged += OnPurchaseChanged;
             IAPService.Init();
+            AdService.OnFailed += OnPurchaseFailed; // 광고를 못 봤을 때도 같은 말풍선으로
+            AdService.Init();
         }
 
         void OnDestroy()
@@ -850,6 +852,7 @@ namespace KeycapIdle
             IAPService.OnOwned -= OnProductOwned;
             IAPService.OnFailed -= OnPurchaseFailed;
             IAPService.OnChanged -= OnPurchaseChanged;
+            AdService.OnFailed -= OnPurchaseFailed;
         }
 
         void OnProductOwned(string id)
@@ -1784,14 +1787,14 @@ namespace KeycapIdle
 
         /// <summary>개인정보 처리방침 요약. 전체 글은 docs/개인정보처리방침.md (둘을 늘 같이 고치기. 진짜 광고를 붙이면 꼭 고쳐야 해요).</summary>
         void OpenPrivacy() => OpenTextPanel("개인정보 처리방침",
-            "<color=#FFE066>모으지 않아요</color>\n" +
-            "회원가입이 없어요. 이름, 나이, 전화번호, 이메일, 위치를 묻거나 모으지 않아요.\n\n" +
+            "<color=#FFE066>개발자는 모으지 않아요</color>\n" +
+            "회원가입이 없어요. 이름, 나이, 전화번호, 이메일을 묻거나 모으지 않아요.\n\n" +
             "<color=#FFE066>게임 기록은 내 폰에만</color>\n" +
             "TP, 키캡, 설정은 이 폰에만 저장돼요. 개발자에게 보내지 않아요. 앱을 지우면 같이 지워져요. (폰의 백업을 켜 두었으면 내 구글 계정에 백업될 수 있어요)\n\n" +
             "<color=#FFE066>결제</color>\n" +
             "광고 패스 결제는 구글 플레이가 맡아요. 카드 번호 같은 결제 정보는 개발자가 받지 않아요. 샀는지 확인하는 구매 기록만 이 폰에서 써요.\n\n" +
             "<color=#FFE066>광고</color>\n" +
-            "지금 버전에는 진짜 광고가 없어요. 광고를 넣게 되면 이 글을 먼저 고치고, 어린이에게 맞춤형 광고는 보여 주지 않아요.\n\n" +
+            "안드로이드 앱의 광고는 구글(AdMob)이 보여 줘요. 게임을 켤 때와 광고를 볼 때 구글이 인터넷 주소(IP, 대략의 지역을 알 수 있어요), 기기·앱을 구분하는 번호, 앱을 켜거나 광고를 누른 기록, 오류 기록을 받아요. 광고를 보여 주고 속임수를 막는 데 써요.\n모두 어린이로 보고 맞춤형 광고를 꺼 두었고, 광고 번호(광고 ID)는 쓰지 않아요. 광고는 [광고 보고] 버튼을 누를 때만 나와요.\n\n" +
             "<color=#FFE066>문의</color>\n" +
             "만든 사람: dogeonpro\n궁금한 점은 구글 플레이의 이 게임 페이지에 적힌 개발자 연락처로 보호자와 함께 물어봐 주세요.");
 
