@@ -2696,7 +2696,7 @@ namespace KeycapIdle
                 var ol = tile.Image.gameObject.AddComponent<Outline>();
                 ol.effectColor = Palette.Yellow; ol.effectDistance = new Vector2(4, -4);
             }
-            float icon = small ? 92 : 120;
+            float icon = small ? 76 : 120; // 작은 칸(히든)은 사진을 줄여서 이름과 단계 글자가 안 겹치게
             if ((open || !hidden) && cap3d != null)
             {
                 // 진짜 키캡 사진: 열린 키캡은 지금 단계 모습, 잠긴 키캡은 +0 그림자
@@ -2717,13 +2717,13 @@ namespace KeycapIdle
             }
             string name = open || !hidden ? CapKinds.Names[k] : "";
             var nm = UI.Label(tile.Image.transform, name, small ? 22 : 28, Color.white);
-            UI.Place(nm.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -icon - 10), new Vector2(size.x - 10, 34));
+            UI.Place(nm.rectTransform, new Vector2(0.5f, 1), new Vector2(0, -icon - 10), new Vector2(size.x - 10, small ? 28 : 34));
             UI.BestFit(nm, 14);
             string st = !open ? "잠김" : on ? "<color=#5FE0A0>사용 중</color>"
                 : hidden ? $"+{data.capBest[k]}" : mastered ? "<color=#FFE066>마스터!</color>" : $"+{data.capBest[k]} / +{CapKinds.MasterLevel[k]}";
             if (open && on && !hidden && !mastered) st = $"<color=#5FE0A0>사용 중</color> +{data.capBest[k]}/{CapKinds.MasterLevel[k]}";
             var sl = UI.Label(tile.Image.transform, st, small ? 20 : 24, Palette.SubText);
-            UI.Place(sl.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 6), new Vector2(size.x - 8, 32));
+            UI.Place(sl.rectTransform, new Vector2(0.5f, 0), new Vector2(0, small ? 8 : 6), new Vector2(size.x - 8, small ? 26 : 32));
             UI.BestFit(sl, 12);
         }
 

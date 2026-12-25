@@ -105,8 +105,10 @@ namespace KeycapIdle
             var hint = UI.Label(root, "불이 들어온 키캡만 빨리 눌러요!  틀리면 콤보가 끊겨요", 36, Palette.SubText, TextAnchor.MiddleCenter, FontStyle.Normal);
             UI.Place(hint.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 170), new Vector2(1000, 60));
             UI.BestFit(hint, 20);
+#if !UNITY_ANDROID && !UNITY_IOS // 휴대폰에는 키보드가 없으니 PC에서만 보여요
             var hint2 = UI.Label(root, "PC: 숫자 키 1~9 또는 Q W E / A S D / Z X C", 30, Palette.Disabled, TextAnchor.MiddleCenter, FontStyle.Normal);
             UI.Place(hint2.rectTransform, new Vector2(0.5f, 0), new Vector2(0, 110), new Vector2(1000, 50));
+#endif
 
             centerText = UI.Label(root, "", 220, Palette.Yellow);
             UI.Place(centerText.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0, -170), new Vector2(1000, 300));
